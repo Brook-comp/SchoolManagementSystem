@@ -1,0 +1,68 @@
+version: "3.9"
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+# All services share one internal bridge network.  Only the `web` service
+# exposes a port to the host; the DB is never reachable from outside.
+networks:
+  school_net:
+    driver: bridge
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  db_data:          # persists MySQL data across container restarts
+  uploads_data:     # persists user-uploaded files
+
+services:
+
+  # ── MySQL ──────────────────────────────────────────────────────────────────
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE:      ${DB_NAME}
+      MYSQL_USER:          ${DB_USER}
+      MYSQL_PASSWORD:      ${DB_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+      # Mount your schema on first run to auto-create tables:
+      # - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    networks:
+      - school_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Next.js App ────────────────────────────────────────────────────────────
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # ── Database — use Docker service name, NOT 127.0.0.1 ──────────────────
+      DB_HOST:     db          # resolves to the `db` container on school_net
+      DB_PORT:     3306
+      DB_USER:     ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME:     ${DB_NAME}
+      # ── Auth ────────────────────────────────────────────────────────────────
+      JWT_SECRET:  ${JWT_SECRET}
+      # ── Reverse-proxy TLS termination ───────────────────────────────────────
+      # Set to 1 so auth cookies get Secure=true even though Node sees HTTP
+      TRUST_PROXY: "1"
+      # ── Next.js ─────────────────────────────────────────────────────────────
+      NODE_ENV:    production
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      # Persist uploaded files outside the container filesystem
+      - uploads_data:/app/public/uploads
+    ports:
+      - "3000:3000"   # Remove/replace with Nginx upstream when behind a proxy
+    networks:
+      - school_net

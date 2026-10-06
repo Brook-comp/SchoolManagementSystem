@@ -1,0 +1,29 @@
+# Build artifacts
+.next
+out
+
+# Dependencies (reinstalled inside container)
+node_modules
+
+# Local environment — NEVER bake secrets into the image
+.env
+.env.local
+.env.*.local
+
+# Dev tooling
+.vscode
+.git
+.gitignore
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test / migration scripts not needed at runtime
+migrate*.js
+migrate*.sql
+seed*.js
+seed*.sql
+scripts/

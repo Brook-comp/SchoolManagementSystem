@@ -1,0 +1,327 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── CSS custom properties ─────────────────────────────────────────────────
+   Light mode values are the defaults.
+   Dark  mode values are applied when <html class="dark"> is present.
+   These drive every themed surface in one place.
+────────────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Sidebar */
+  --sidebar-bg:        #ffffff;
+  --sidebar-border:    #e5e7eb;        /* gray-200  */
+  --sidebar-text:      #111827;        /* gray-900  */
+  --sidebar-muted:     #6b7280;        /* gray-500  */
+  --sidebar-item-bg:   #f3f4f6;        /* gray-100  */
+  --sidebar-hover-bg:  #f3f4f6;        /* gray-100  */
+  --sidebar-group-txt: #9ca3af;        /* gray-400  */
+  --sidebar-strip-bg:  #f3f4f6;        /* gray-100  */
+  --sidebar-popup-bg:  #ffffff;
+
+  /* Header */
+  --header-bg:         #ffffff;
+  --header-border:     #e5e7eb;
+
+  /* Main workspace */
+  --workspace-bg:      #f8fafc;        /* slate-50  */
+
+  /* Cards */
+  --card-bg:           #ffffff;
+  --card-border:       #e5e7eb;
+  --card-text:         #111827;
+  --card-muted:        #6b7280;
+
+  /* Generic hover tints (used by dk-hover, buttons, rows) */
+  --hover-bg:          #f3f4f6;        /* gray-100 — visible on white  */
+  --hover-bg-strong:   #e5e7eb;        /* gray-200 — stronger tint     */
+}
+
+html.dark {
+  /* Sidebar */
+  --sidebar-bg:        #0f1729;
+  --sidebar-border:    rgba(255,255,255,0.08);
+  --sidebar-text:      #ffffff;
+  --sidebar-muted:     rgba(255,255,255,0.40);
+  --sidebar-item-bg:   rgba(255,255,255,0.08);
+  --sidebar-hover-bg:  rgba(255,255,255,0.08);
+  --sidebar-group-txt: rgba(255,255,255,0.30);
+  --sidebar-strip-bg:  rgba(255,255,255,0.05);
+  --sidebar-popup-bg:  #1a2640;
+
+  /* Header */
+  --header-bg:         #161b27;
+  --header-border:     rgba(255,255,255,0.08);
+
+  /* Main workspace */
+  --workspace-bg:      #0d1117;
+
+  /* Cards */
+  --card-bg:           #161b27;
+  --card-border:       rgba(255,255,255,0.08);
+  --card-text:         #f1f5f9;
+  --card-muted:        rgba(255,255,255,0.45);
+
+  /* Generic hover tints — dark-safe: subtle white overlay on dark bg */
+  --hover-bg:          rgba(255,255,255,0.07);
+  --hover-bg-strong:   rgba(255,255,255,0.12);
+}
+
+@layer base {
+  body {
+    background-color: var(--workspace-bg);
+    color: var(--card-text);
+    transition: background-color 0.2s, color 0.2s;
+  }
+}
+
+@layer components {
+  /* ── Buttons ─────────────────────────────────────────────────────────── */
+  .btn-primary {
+    @apply bg-emerald-600 text-white px-4 py-2 rounded-lg hover:bg-emerald-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2;
+  }
+  .btn-secondary {
+    @apply bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 px-4 py-2 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors font-medium;
+  }
+  .btn-danger {
+    @apply bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium;
+  }
+
+  /* ── Card ────────────────────────────────────────────────────────────── */
+  .card {
+    background-color: var(--card-bg);
+    border-color:     var(--card-border);
+    color:            var(--card-text);
+    @apply rounded-2xl shadow-sm border p-6 transition-colors;
+  }
+
+  /* ── Input ───────────────────────────────────────────────────────────── */
+  .input-field {
+    @apply border rounded-lg px-3 py-2 w-full
+           focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent
+           transition-colors;
+    background-color: var(--card-bg);
+    border-color:     var(--card-border);
+    color:            var(--card-text);
+  }
+  .input-field::placeholder {
+    color: var(--card-muted);
+  }
+
+  /* ── Table header ────────────────────────────────────────────────────── */
+  .table-header {
+    @apply font-semibold text-sm uppercase tracking-wide;
+    background-color: var(--sidebar-strip-bg);
+    color:            var(--sidebar-muted);
+  }
+
+  /* ── Portal wrapper (outermost flex container) ───────────────────────── */
+  .portal-bg {
+    background-color: var(--workspace-bg);
+    @apply transition-colors duration-200;
+  }
+
+  /* ── Sidebar surface ─────────────────────────────────────────────────── */
+  .sidebar-surface {
+    background-color: var(--sidebar-bg);
+    border-color:     var(--sidebar-border);
+    color:            var(--sidebar-text);
+    @apply transition-colors duration-200;
+  }
+
+  /* ── Header bar ──────────────────────────────────────────────────────── */
+  .portal-header {
+    background-color: var(--header-bg);
+    border-color:     var(--header-border);
+    @apply border-b transition-colors duration-200;
+  }
+}
+
+  /* ── Reusable themed card surface ───────────────────────────────────── */
+
+  /* Replaces every raw bg-white + border-gray-200 card pattern */
+  .dk-card {
+    background-color: var(--card-bg);
+    border-color:     var(--card-border);
+    @apply rounded-2xl shadow-sm border transition-colors duration-200;
+  }
+
+  /* Dividers inside cards */
+  .dk-divide > * + * {
+    border-top: 1px solid var(--card-border);
+  }
+
+  /* Inner stripe (table head, nested sections) */
+  .dk-inner {
+    background-color: var(--hover-bg);
+  }
+
+  /* Row / item hover — uses the safe variable, never goes white in dark mode */
+  .dk-hover {
+    transition: background-color 0.15s;
+  }
+  .dk-hover:hover {
+    background-color: var(--hover-bg);
+  }
+
+  /* Themed icon background tints */
+  .dk-blue    { @apply bg-blue-50    dark:bg-blue-500/10;    }
+  .dk-emerald { @apply bg-emerald-50 dark:bg-emerald-500/10; }
+  .dk-amber   { @apply bg-amber-50   dark:bg-amber-500/10;   }
+  .dk-purple  { @apply bg-purple-50  dark:bg-purple-500/10;  }
+  .dk-indigo  { @apply bg-indigo-50  dark:bg-indigo-500/10;  }
+  .dk-rose    { @apply bg-rose-50    dark:bg-rose-500/10;     }
+  .dk-teal    { @apply bg-teal-50    dark:bg-teal-500/10;     }
+  .dk-slate   { @apply bg-slate-100  dark:bg-slate-500/10;   }
+
+/* ─── Global Mobile Layout & Table Fixes ────────────────────────────────────── */
+@layer utilities {
+  /* Prevent full-page horizontal layout breakage on mobile */
+  body, main {
+    overflow-x: hidden;
+  }
+
+  /* Make all data tables horizontally scrollable on small screens automatically.
+     Scoped to tables NOT already inside an overflow wrapper to avoid double-nesting. */
+  table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  /* Clean up number input spinners across all forms */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+/* ── Gradebook student-highlight animation ──────────────────────────────────
+   Applied programmatically via JS when navigating from global search.
+   Pulses the row with a green wash for ~2.5 s then fades out.                */
+@keyframes gradebook-pulse {
+  0%   { background-color: rgba(16, 185, 129, 0.22); }
+  50%  { background-color: rgba(16, 185, 129, 0.10); }
+  100% { background-color: rgba(16, 185, 129, 0.22); }
+}
+
+tr.gradebook-highlight {
+  animation: gradebook-pulse 0.8s ease-in-out 3;
+  outline: 2px solid rgba(16, 185, 129, 0.5);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* ── At-Risk modal entrance animation ───────────────────────────────────────*/
+@keyframes atRiskModalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0)    scale(1);    }
+}
+
+/* ── Global select / dropdown dark-mode fix ─────────────────────────────────
+   Native <select> popups are rendered by the OS, so Tailwind dark: variants
+   and CSS variables have no effect on the dropdown list itself.
+   The only cross-browser way to style <option> elements is a plain CSS rule.
+
+   We scope it behind html.dark so light mode stays completely untouched.
+   --select-option-bg  matches --card-bg  (#161b27)
+   --select-option-txt matches --card-text (#f1f5f9)
+   ────────────────────────────────────────────────────────────────────────── */
+html.dark select,
+html.dark select:focus {
+  background-color: #161b27;   /* --card-bg  */
+  color:            #f1f5f9;   /* --card-text */
+  border-color:     rgba(255, 255, 255, 0.08); /* --card-border */
+  color-scheme:     dark;      /* tells the OS to render the popup in dark mode */
+}
+
+html.dark select option {
+  background-color: #1e293b;   /* slate-800 — slightly lighter than card for legibility */
+  color:            #f1f5f9;   /* slate-100 */
+}
+
+html.dark select option:checked,
+html.dark select option:hover {
+  background-color: #334155;   /* slate-700 — selected / hover accent */
+  color:            #ffffff;
+}
+
+/* Disabled options stay visually subdued */
+html.dark select option:disabled {
+  color: rgba(241, 245, 249, 0.35);
+}
+
+/* ── @media print — Report Card printing ────────────────────────────────────
+   Forces a clean white-on-black print layout regardless of the active
+   Light or Dark theme.  Only elements with .print-area are rendered;
+   all navigation chrome (sidebar, header, action buttons) is hidden.
+   ─────────────────────────────────────────────────────────────────────────── */
+@media print {
+  /* ── Reset background / text to print-safe values ── */
+  *,
+  *::before,
+  *::after {
+    background:  white  !important;
+    color:       #111827 !important;
+    box-shadow:  none   !important;
+    text-shadow: none   !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ── Hide all chrome that must not appear on paper ── */
+  .no-print,
+  nav,
+  aside,
+  header,
+  footer,
+  [data-sidebar],
+  [data-header] {
+    display: none !important;
+  }
+
+  /* ── Page setup ── */
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html, body {
+    width:    210mm;
+    overflow: visible !important;
+  }
+
+  /* ── Each .report-card-page starts on its own sheet ── */
+  .report-card-page {
+    page-break-after: always;
+    break-after:      page;
+  }
+  .report-card-page:last-child {
+    page-break-after: avoid;
+    break-after:      avoid;
+  }
+
+  /* ── Table borders must be visible on paper ── */
+  .print-table,
+  .print-table th,
+  .print-table td {
+    border:      1px solid #374151 !important;
+    border-collapse: collapse !important;
+  }
+
+  .print-table th {
+    background: #f3f4f6 !important;
+    font-weight: 700 !important;
+  }
+
+  /* ── Passing / failing cell highlights ── */
+  .print-pass  { background: #d1fae5 !important; color: #065f46 !important; }
+  .print-fail  { background: #fee2e2 !important; color: #991b1b !important; }
+  .print-amber { background: #fef3c7 !important; color: #92400e !important; }
+}
