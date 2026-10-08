@@ -196,7 +196,7 @@ function RankEngine({
     <section
       className="rounded-2xl border"
       style={{
-        backgroundColor: "#1E293B",
+        backgroundColor: "var(--card-bg)",
         borderColor: locked ? "rgba(99,102,241,0.4)" : "var(--card-border)",
       }}
     >
@@ -485,7 +485,7 @@ function PublishButton({ classId, ranksComputed, published, onPublished }: { cla
 
   const canPublish = ranksComputed && !published;
   return (
-    <section className="rounded-2xl border" style={{ backgroundColor: published ? "rgba(34,197,94,0.06)" : "#1E293B", borderColor: published ? "rgb(34,194,102)" : canPublish ? "rgba(34,197,94,0.4)" : "var(--card-border)" }}>
+    <section className="rounded-2xl border" style={{ backgroundColor: published ? "rgba(34,197,94,0.06)" : "var(--card-bg)", borderColor: published ? "rgb(34,194,102)" : canPublish ? "rgba(34,197,94,0.4)" : "var(--card-border)" }}>
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 px-5 py-5" style={{ borderBottom: msg || confirm ? "1px solid var(--card-border)" : undefined }}>
         <div className="flex items-start gap-3 flex-1">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${published ? "bg-emerald-500/20" : canPublish ? "bg-green-500/20" : "bg-slate-700/50"}`}>
@@ -558,7 +558,7 @@ function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { 
 
   const canLock = allSubmitted && !locked;
   return (
-    <section className="rounded-2xl border" style={{ backgroundColor: locked ? "rgba(5,150,105,0.06)" : "#1E293B", borderColor: locked ? "rgb(6,78,59)" : "var(--card-border)" }}>
+    <section className="rounded-2xl border" style={{ backgroundColor: locked ? "rgba(5,150,105,0.06)" : "var(--card-bg)", borderColor: locked ? "rgb(6,78,59)" : "var(--card-border)" }}>
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 px-5 py-5" style={{ borderBottom: msg || confirm ? "1px solid var(--card-border)" : undefined }}>
         <div className="flex items-start gap-3 flex-1">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${locked ? "bg-emerald-500/20" : "bg-slate-700/60"}`}>
@@ -662,7 +662,7 @@ function SubjectTracker({
   const allDone  = total > 0 && sem1Done === total && sem2Done === total;
 
   return (
-    <section className="rounded-2xl border" style={{ backgroundColor: "#1E293B", borderColor: allDone ? "rgba(16,185,129,0.35)" : "var(--card-border)" }}>
+    <section className="rounded-2xl border" style={{ backgroundColor: "var(--card-bg)", borderColor: allDone ? "rgba(16,185,129,0.35)" : "var(--card-border)" }}>
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--card-border)" }}>
         <div className="flex items-center gap-2 flex-wrap">
@@ -761,7 +761,7 @@ function SubjectTracker({
             <div className="sm:hidden space-y-2.5">
               {subjects.map(s => (
                 <div key={s.subject_id} className="rounded-xl border p-4 space-y-3"
-                     style={{ backgroundColor: "#0B0F17", borderColor: "var(--card-border)" }}>
+                     style={{ backgroundColor: "var(--hover-bg)", borderColor: "var(--card-border)" }}>
                   <div>
                     <p className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>{s.subject_name}</p>
                     <p className="text-[11px] font-mono mt-0.5" style={{ color: "var(--card-muted)" }}>{s.subject_code}</p>
@@ -849,7 +849,7 @@ function SubjectMarkMatrix({
             <table className="text-xs" style={{ minWidth: `${300 + subjects.length * 180}px` }}>
               <thead>
                 {/* Group header: subject name spanning 3 sub-cols */}
-                <tr style={{ backgroundColor: "rgba(15,23,42,0.80)", borderBottom: "1px solid var(--card-border)" }}>
+                <tr style={{ backgroundColor: "var(--hover-bg)", borderBottom: "1px solid var(--card-border)" }}>
                   <th className="px-4 py-2 text-left font-semibold uppercase tracking-wider text-[10px]" rowSpan={2}
                       style={{ color: "var(--card-muted)", borderRight: "1px solid var(--card-border)" }}>
                     Student
@@ -1010,7 +1010,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
   })();
 
   return (
-    <section className="rounded-2xl border" style={{ backgroundColor: "#1E293B", borderColor: "var(--card-border)" }}>
+    <section className="rounded-2xl border" style={{ backgroundColor: "var(--card-bg)", borderColor: "var(--card-border)" }}>
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--card-border)" }}>
         <div className="flex items-center gap-2 flex-wrap">
@@ -1157,7 +1157,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
               <table className="w-full text-sm" style={{ minWidth: 860 }}>
                 <thead>
                   <tr className="text-[10px] uppercase tracking-widest font-bold"
-                      style={{ color: "var(--card-muted)", backgroundColor: "rgba(15,23,42,0.70)", borderBottom: "1px solid var(--card-border)" }}>
+                      style={{ color: "var(--card-muted)", backgroundColor: "var(--hover-bg)", borderBottom: "1px solid var(--card-border)" }}>
                     <th className="px-4 py-2 text-left w-10" rowSpan={2}>#</th>
                     <th className="px-4 py-2 text-left" rowSpan={2}>Student</th>
                     <th className="px-4 py-2 text-left w-16" rowSpan={2}>Gender</th>
@@ -1244,7 +1244,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
               {filtered.map(s => {
                 const allDone = totalSubjects > 0 && s.subjects_graded === totalSubjects;
                 return (
-                  <div key={s.user_id} className="rounded-xl border p-4 space-y-3" style={{ backgroundColor: "#0B0F17", borderColor: "var(--card-border)" }}>
+                  <div key={s.user_id} className="rounded-xl border p-4 space-y-3" style={{ backgroundColor: "var(--hover-bg)", borderColor: "var(--card-border)" }}>
                     <div className="flex items-center gap-2.5">
                       <span className="inline-flex items-center justify-center w-7 h-7 rounded-full text-[11px] font-bold bg-slate-700 text-slate-300 flex-shrink-0">{s.roll_number ?? "—"}</span>
                       <div className="flex-1 min-w-0">
@@ -1255,7 +1255,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
                     </div>
                     <div className="grid grid-cols-3 gap-px rounded-xl overflow-hidden text-center text-xs" style={{ background: "var(--card-border)" }}>
                       {[{ label: "Semester I", color: "#a5b4fc" }, { label: "Semester II", color: "#6ee7b7" }, { label: "Annual", color: "#fcd34d" }].map(h => (
-                        <div key={h.label} className="py-1.5 font-bold uppercase tracking-wider text-[9px]" style={{ backgroundColor: "rgba(15,23,42,0.85)", color: h.color }}>{h.label}</div>
+                        <div key={h.label} className="py-1.5 font-bold uppercase tracking-wider text-[9px]" style={{ backgroundColor: "var(--hover-bg)", color: h.color }}>{h.label}</div>
                       ))}
                       {[s.sem1_avg, s.sem2_avg, s.annual_avg].map((avg, idx) => (
                         <div key={idx} className="py-2" style={{ backgroundColor: "var(--card-bg)" }}><AvgBadge average={avg} /></div>

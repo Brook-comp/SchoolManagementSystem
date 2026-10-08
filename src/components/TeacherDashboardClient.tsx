@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   Users, BookOpen, ClipboardList, TrendingUp,
-  BookMarked, FolderOpen, ChevronRight, ArrowUpRight,
+  BookMarked, ChevronRight, ArrowUpRight,
   Loader2,
 } from "lucide-react";
 import { useTeacherFilter } from "@/context/TeacherFilterContext";
@@ -38,7 +38,6 @@ interface Stats {
 interface Props {
   userName:        string;
   assignmentCount: number;
-  materialsCount:  number;
   assignments:     AssignmentRow[];
   initialStats:    Stats;
   greeting:        string;
@@ -100,7 +99,7 @@ function ProgressBar({ label, value, max, color, sublabel }: {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function TeacherDashboardClient({
-  userName, assignmentCount, materialsCount,
+  userName, assignmentCount,
   assignments, initialStats, greeting,
 }: Props) {
 
@@ -200,7 +199,7 @@ export default function TeacherDashboardClient({
     <div className="space-y-7">
 
       {/* ── Welcome Banner ──────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f1729] via-[#1a2d4f] to-[#0f2b3d] text-white p-6 sm:p-8 shadow-lg">
+      <div className="relative overflow-hidden rounded-2xl p-6 sm:p-8 shadow-lg bg-gradient-to-br from-emerald-600 to-teal-700">
         <div className="absolute -top-12 -right-12 w-56 h-56 rounded-full bg-emerald-500/10 blur-2xl pointer-events-none" />
         <div className="absolute bottom-0 left-1/3 w-48 h-48 rounded-full bg-teal-400/10 blur-2xl pointer-events-none" />
         <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -209,7 +208,7 @@ export default function TeacherDashboardClient({
               {greeting}, Instructor 👋
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-white">Welcome back, {userName}!</h1>
-            <p className="text-white/60 text-sm mt-2 max-w-md">
+            <p className="text-sm mt-2 max-w-md" style={{color: 'rgba(255,255,255,0.75)'}}>
               You have{" "}
               <strong className="text-white">{assignmentCount}</strong>{" "}
               class{assignmentCount !== 1 ? "es" : ""} assigned.
@@ -232,7 +231,7 @@ export default function TeacherDashboardClient({
           {classAvg > 0 && (
             <div className="flex-shrink-0 hidden sm:flex flex-col items-center justify-center w-28 h-28 rounded-full border-4 border-emerald-500/40 bg-emerald-500/10">
               <p className="text-3xl font-bold text-emerald-400">{classAvg}%</p>
-              <p className="text-[10px] text-white/50 mt-0.5 text-center leading-tight">Class<br/>Average</p>
+              <p className="text-[10px] mt-0.5 text-center leading-tight" style={{color: 'rgba(255,255,255,0.5)'}}>Class<br/>Average</p>
             </div>
           )}
         </div>
@@ -264,12 +263,11 @@ export default function TeacherDashboardClient({
       </div>
 
       {/* ── Stat cards ──────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         {[
-          { label: "Total Students",   value: totalStudents,   icon: Users,         iconBg: "dk-blue",    iconColor: "text-blue-600   dark:text-blue-400"    },
-          { label: "Active Courses",   value: assignmentCount, icon: BookOpen,      iconBg: "dk-emerald", iconColor: "text-emerald-600 dark:text-emerald-400" },
-          { label: "Pending Grading",  value: pendingGrades,   icon: ClipboardList, iconBg: "dk-amber",   iconColor: "text-amber-600  dark:text-amber-400"   },
-          { label: "Materials Shared", value: materialsCount,  icon: FolderOpen,    iconBg: "dk-purple",  iconColor: "text-purple-600 dark:text-purple-400"  },
+          { label: "Total Students",  value: totalStudents,   icon: Users,         iconBg: "dk-blue",    iconColor: "text-blue-600   dark:text-blue-400"  },
+          { label: "Active Courses",  value: assignmentCount, icon: BookOpen,      iconBg: "dk-emerald", iconColor: "text-emerald-600 dark:text-emerald-400" },
+          { label: "Pending Grading", value: pendingGrades,   icon: ClipboardList, iconBg: "dk-amber",   iconColor: "text-amber-600  dark:text-amber-400"  },
         ].map(({ label, value, icon: Icon, iconBg, iconColor }) => (
           <div
             key={label}
@@ -377,24 +375,24 @@ export default function TeacherDashboardClient({
             )}
           </div>
 
-          <div className="bg-gradient-to-br from-[#0f1729] to-[#1a2d4f] rounded-2xl p-5 text-white">
-            <p className="text-xs text-white/50 uppercase tracking-widest font-semibold mb-3">
+          <div className="dk-card rounded-2xl p-5">
+            <p className="text-xs uppercase tracking-widest font-semibold mb-3" style={{color: 'var(--card-muted)'}}>
               Class Average ·{" "}
-              <span className="normal-case text-white/40">{filterLabel}</span>
+              <span style={{color: 'var(--card-muted)'}}>{filterLabel}</span>
             </p>
             <div className="flex items-end gap-3">
               <p className="text-5xl font-bold text-emerald-400">
                 {classAvg > 0 ? classAvg : "—"}
               </p>
-              {classAvg > 0 && <p className="text-white/60 text-lg mb-1">%</p>}
+              {classAvg > 0 && <p className="text-lg mb-1" style={{color: 'var(--card-muted)'}}>%</p>}
             </div>
-            <div className="mt-3 h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div className="mt-3 h-1.5 rounded-full overflow-hidden" style={{backgroundColor: 'var(--hover-bg)'}}>
               <div
                 className="h-full bg-emerald-500 rounded-full transition-all duration-700"
                 style={{ width: `${classAvg}%` }}
               />
             </div>
-            <p className="text-[11px] text-white/40 mt-2">
+            <p className="text-[11px] mt-2" style={{color: 'var(--card-muted)'}}>
               {classAvg >= 80 ? "🏆 Excellent performance"
                : classAvg >= 70 ? "📈 Good standing"
                : classAvg >= 60 ? "🎯 Average standing"
