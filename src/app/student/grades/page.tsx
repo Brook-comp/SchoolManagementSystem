@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { BarChart2, Lock } from "lucide-react";
+import type { GradeScale } from "@/lib/gradingScale";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -9,14 +10,13 @@ interface StudentGrade {
   test_mark:        number;
   exam_mark:        number;
   total:            number;
-  average:          number | null;   // null until report cards published
-  rank:             number | null;   // null until report cards published
+  average:          number | null;
+  rank:             number | null;
   semester:         string;
   subject_name:     string;
   subject_code:     string;
   class_name:       string;
   section:          string;
-  // Assessment weights from teacher config (default 50/50)
   ca_percentage:    number;
   final_percentage: number;
 }
@@ -29,12 +29,22 @@ interface GradesResponse {
 
 // ─── Grade helpers ────────────────────────────────────────────────────────────
 
-function getGradeLetter(avg: number): string {
+function getGradeLetter(avg: number, scales: GradeScale[]): string {
+  if (scales.length > 0) {
+    const sorted = [...scales].sort((a, b) => b.min_percent - a.min_percent);
+    for (const s of sorted) if (avg >= s.min_percent) return s.letter;
+    return "F";
+  }
   if (avg >= 90) return "A+";
-  if (avg >= 80) return "A";
+  if (avg >= 85) return "A";
+  if (avg >= 80) return "A-";
+  if (avg >= 75) return "B+";
   if (avg >= 70) return "B";
-  if (avg >= 60) return "C";
-  if (avg >= 50) return "D";
+  if (avg >= 65) return "B-";
+  if (avg >= 60) return "C+";
+  if (avg >= 55) return "C";
+  if (avg >= 50) return "C-";
+  if (avg >= 40) return "D";
   return "F";
 }
 
@@ -70,6 +80,14 @@ export default function StudentGradesPage() {
   const [resp,     setResp]     = useState<GradesResponse | null>(null);
   const [semester, setSemester] = useState("1");
   const [loading,  setLoading]  = useState(true);
+  const [gradingScales, setGradingScales] = useState<GradeScale[]>([]);
+
+  useEffect(() => {
+    fetch("/api/admin/grading-scales")
+      .then(r => r.ok ? r.json() : [])
+      .then((d: GradeScale[]) => { if (Array.isArray(d)) setGradingScales(d); })
+      .catch(() => {});
+  }, []);
 
   async function load(sem: string) {
     setLoading(true);
@@ -116,7 +134,7 @@ export default function StudentGradesPage() {
       <div className="flex justify-between items-center flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2" style={{ color: "var(--card-text)" }}>
-            <BarChart2 className="w-6 h-6 text-blue-400" />
+            <BarChart2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
             My Grades
           </h1>
           {!loading && grades.length > 0 && (
@@ -160,18 +178,18 @@ export default function StudentGradesPage() {
 
           <div
             className="dk-card text-center py-4"
-            style={{ border: "1px solid rgba(59,130,246,0.30)", background: "rgba(59,130,246,0.05)" }}
+            style={{ border: "1px solid rgba(16,185,129,0.30)", background: "rgba(16,185,129,0.05)" }}
           >
             <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--card-muted)" }}>
               Overall Avg
             </p>
-            <p className="text-3xl font-bold" style={{ color: "#60a5fa" }}>{totalAvg ?? "—"}</p>
+            <p className="text-3xl font-bold" style={{ color: "#10b981" }}>{totalAvg ?? "—"}</p>
             {totalAvg && (
               <span
                 className="text-xs font-bold px-2 py-0.5 rounded-full mt-1 inline-block"
                 style={gradeStyle(Number(totalAvg))}
               >
-                {getGradeLetter(Number(totalAvg))}
+                {getGradeLetter(Number(totalAvg), gradingScales)}
               </span>
             )}
           </div>
@@ -222,7 +240,7 @@ export default function StudentGradesPage() {
           className="px-5 py-3.5 flex items-center gap-2"
           style={{ borderBottom: "1px solid var(--card-border)" }}
         >
-          <BarChart2 className="w-4 h-4 text-blue-400" />
+          <BarChart2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           <span className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>
             {loading
               ? "Loading…"
@@ -356,7 +374,7 @@ export default function StudentGradesPage() {
                         <td className="py-3 px-4 text-center">
                           {avg != null ? (
                             <span className="font-bold text-sm px-2.5 py-1 rounded-md" style={gs}>
-                              {getGradeLetter(avg)}
+                              {getGradeLetter(avg, gradingScales)}
                             </span>
                           ) : (
                             <span className="text-xs" style={{ color: "var(--card-muted)" }}>—</span>
@@ -369,9 +387,9 @@ export default function StudentGradesPage() {
                             <span
                               className="text-xs font-bold px-2 py-0.5 rounded-full"
                               style={{
-                                background: "rgba(59,130,246,0.12)",
-                                color:      "#60a5fa",
-                                border:     "1px solid rgba(59,130,246,0.25)",
+                                background: "rgba(16,185,129,0.12)",
+                                color:      "#10b981",
+                                border:     "1px solid rgba(16,185,129,0.25)",
                               }}
                             >
                               #{g.rank}

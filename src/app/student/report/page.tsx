@@ -4,6 +4,7 @@ import {
   FileText, Lock, Trophy, CheckCircle2,
   AlertCircle, RefreshCw,
 } from "lucide-react";
+import type { GradeScale } from "@/lib/gradingScale";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -25,6 +26,31 @@ interface GradesResponse {
   published:    boolean;
   published_at: string | null;
   grades:       StudentGrade[];
+  yearly?:      YearlyCumulative | null;
+}
+
+interface YearlySubject {
+  subject_id:   number;
+  subject_name: string;
+  subject_code: string;
+  sem1_total:   number | null;
+  sem2_total:   number | null;
+  annual_avg:   number | null;
+}
+
+interface YearlySummary {
+  sem1_avg:       number;
+  sem1_rank:      number | null;
+  sem2_avg:       number;
+  sem2_rank:      number | null;
+  yearly_avg:     number;
+  yearly_rank:    number | null;
+  total_students: number;
+}
+
+interface YearlyCumulative {
+  subjects: YearlySubject[];
+  summary:  YearlySummary | null;
 }
 
 interface ProfileInfo {
@@ -36,12 +62,22 @@ interface ProfileInfo {
 
 // ─── Grade helpers ────────────────────────────────────────────────────────────
 
-function getGradeLetter(avg: number): string {
+function getGradeLetter(avg: number, scales: GradeScale[]): string {
+  if (scales.length > 0) {
+    const sorted = [...scales].sort((a, b) => b.min_percent - a.min_percent);
+    for (const s of sorted) if (avg >= s.min_percent) return s.letter;
+    return "F";
+  }
   if (avg >= 90) return "A+";
-  if (avg >= 80) return "A";
+  if (avg >= 85) return "A";
+  if (avg >= 80) return "A-";
+  if (avg >= 75) return "B+";
   if (avg >= 70) return "B";
-  if (avg >= 60) return "C";
-  if (avg >= 50) return "D";
+  if (avg >= 65) return "B-";
+  if (avg >= 60) return "C+";
+  if (avg >= 55) return "C";
+  if (avg >= 50) return "C-";
+  if (avg >= 40) return "D";
   return "F";
 }
 
@@ -55,7 +91,7 @@ function rankColors(rank: number): React.CSSProperties {
   if (rank === 1) return { color: "#fbbf24", background: "rgba(245,158,11,0.15)", border: "1px solid rgba(245,158,11,0.35)" };
   if (rank === 2) return { color: "#94a3b8", background: "rgba(148,163,184,0.12)", border: "1px solid rgba(148,163,184,0.30)" };
   if (rank === 3) return { color: "#fb923c", background: "rgba(251,146,60,0.12)", border: "1px solid rgba(251,146,60,0.30)" };
-  return               { color: "#60a5fa", background: "rgba(59,130,246,0.12)",  border: "1px solid rgba(59,130,246,0.25)" };
+  return               { color: "#10b981", background: "rgba(16,185,129,0.12)",  border: "1px solid rgba(16,185,129,0.25)" };
 }
 
 function formatPublishedAt(raw: string | null): string {
@@ -110,6 +146,14 @@ export default function ReportCardPage() {
   const [error,     setError]     = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [profile,   setProfile]   = useState<ProfileInfo | null>(null);
+  const [gradingScales, setGradingScales] = useState<GradeScale[]>([]);
+
+  useEffect(() => {
+    fetch("/api/admin/grading-scales")
+      .then(r => r.ok ? r.json() : [])
+      .then((d: GradeScale[]) => { if (Array.isArray(d)) setGradingScales(d); })
+      .catch(() => {});
+  }, []);
 
   // Fetch grades (structured response now includes published flag)
   useEffect(() => {
@@ -188,7 +232,7 @@ export default function ReportCardPage() {
       doc.text("Overall Average:", 120, 52); doc.text("Section Rank:", 120, 62);
       doc.setFont("helvetica", "normal");
       doc.text(
-        overallAvg ? `${overallAvg}  (${getGradeLetter(Number(overallAvg))})` : "—",
+        overallAvg ? `${overallAvg}  (${getGradeLetter(Number(overallAvg), gradingScales)})` : "—",
         165, 52
       );
       doc.text(sectionRank ? `#${sectionRank}` : "—", 165, 62);
@@ -201,7 +245,7 @@ export default function ReportCardPage() {
         g.exam_mark.toFixed(1),
         g.total.toFixed(1),
         g.average != null ? g.average.toFixed(1) : "—",
-        g.average != null ? getGradeLetter(Number(g.average)) : "—",
+        g.average != null ? getGradeLetter(Number(g.average), gradingScales) : "—",
         g.rank != null ? `#${g.rank}` : "—",
         g.average != null ? (Number(g.average) >= 50 ? "PASS" : "FAIL") : "—",
       ]);
@@ -278,7 +322,7 @@ export default function ReportCardPage() {
             className="text-2xl font-bold flex items-center gap-2"
             style={{ color: "var(--card-text)" }}
           >
-            <FileText className="w-6 h-6 text-purple-400" />
+            <FileText className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
             Report Card
           </h1>
           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
@@ -314,6 +358,7 @@ export default function ReportCardPage() {
           >
             <option value="1">Semester 1</option>
             <option value="2">Semester 2</option>
+            <option value="yearly">Yearly / Cumulative</option>
           </select>
           {published && (
             <button
@@ -357,15 +402,143 @@ export default function ReportCardPage() {
       {/* ── Not published yet ───────────────────────────────────────────── */}
       {!loading && !error && !published && <LockedState />}
 
-      {/* ── Published report card ──────────────────────────────────────── */}
-      {!loading && !error && published && (
+      {/* ── Yearly / Cumulative view ────────────────────────────────────── */}
+      {!loading && !error && published && semester === "yearly" && resp?.yearly && (() => {
+        const y = resp.yearly!;
+        const sum = y.summary;
+        const rankOf = (r: number | null) => r !== null ? `#${r} / ${sum?.total_students ?? "—"}` : "—";
+        const statusLabel = (avg: number) => avg >= 70 ? "Promoted" : avg >= 50 ? "Conditional" : "Retained";
+        const statusColor = (avg: number) => avg >= 70
+          ? { color: "#4ade80", bg: "rgba(34,197,94,0.10)", border: "rgba(34,197,94,0.30)" }
+          : avg >= 50
+            ? { color: "#60a5fa", bg: "rgba(59,130,246,0.10)", border: "rgba(59,130,246,0.30)" }
+            : { color: "#f87171", bg: "rgba(239,68,68,0.10)", border: "rgba(239,68,68,0.30)" };
+
+        return (
+          <div className="dk-card overflow-hidden p-0">
+            {/* Header */}
+            <div className="text-center bg-gradient-to-br from-emerald-600 to-teal-700 py-5 px-4 text-white">
+              <h2 className="text-xl font-bold tracking-wide">ANNUAL CUMULATIVE REPORT CARD</h2>
+              <p className="text-emerald-200 text-sm mt-1">Yearly Performance Summary</p>
+            </div>
+
+            {/* Summary cards */}
+            {sum && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-px"
+                   style={{ background: "var(--card-border)", borderBottom: "1px solid var(--card-border)" }}>
+                {[
+                  { label: "Sem 1 Average", value: `${sum.sem1_avg.toFixed(1)}%`, sub: `Rank ${rankOf(sum.sem1_rank)}`, color: "#34d399" },
+                  { label: "Sem 2 Average", value: `${sum.sem2_avg.toFixed(1)}%`, sub: `Rank ${rankOf(sum.sem2_rank)}`, color: "#6ee7b7" },
+                  { label: "Yearly Average", value: `${sum.yearly_avg.toFixed(1)}%`, sub: `Overall Rank ${rankOf(sum.yearly_rank)}`, color: "#fcd34d" },
+                ].map(c => (
+                  <div key={c.label} className="text-center py-4 px-2" style={{ backgroundColor: "var(--card-bg)" }}>
+                    <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--card-muted)" }}>{c.label}</p>
+                    <p className="text-2xl font-bold" style={{ color: c.color }}>{c.value}</p>
+                    <p className="text-xs mt-0.5" style={{ color: "var(--card-muted)" }}>{c.sub}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Academic Status */}
+            {sum && (() => {
+              const sc = statusColor(sum.yearly_avg);
+              return (
+                <div className="flex items-center justify-between px-6 py-3 text-sm font-bold"
+                     style={{ background: sc.bg, borderBottom: `1px solid ${sc.border}`, color: sc.color }}>
+                  <span className="uppercase tracking-wide text-xs">Academic Status</span>
+                  <span className="text-base">{statusLabel(sum.yearly_avg)}</span>
+                  <span className="text-xs font-normal">Yearly Avg: {sum.yearly_avg.toFixed(1)}% · Rank {rankOf(sum.yearly_rank)}</span>
+                </div>
+              );
+            })()}
+
+            {/* Subject table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[500px]">
+                <thead style={{ borderBottom: "1px solid var(--card-border)" }}>
+                  <tr style={{ background: "var(--hover-bg)" }}>
+                    {["#", "Subject", "Code", "Sem 1 /100", "Sem 2 /100", "Annual Avg /100", "Grade", "Status"].map(h => (
+                      <th key={h} className="text-center py-3 px-3 text-xs font-semibold uppercase tracking-wide first:text-left first:px-5"
+                          style={{ color: "var(--card-muted)" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="dk-divide">
+                  {y.subjects.map((s, i) => {
+                    const pass = s.annual_avg !== null ? s.annual_avg >= 50 : null;
+                    return (
+                      <tr key={s.subject_id} className="dk-hover">
+                        <td className="py-3 px-5 text-xs" style={{ color: "var(--card-muted)" }}>{i + 1}</td>
+                        <td className="py-3 px-3 font-medium" style={{ color: "var(--card-text)" }}>{s.subject_name}</td>
+                        <td className="py-3 px-3 text-center">
+                          <span className="font-mono text-xs px-2 py-0.5 rounded"
+                                style={{ background: "var(--hover-bg)", color: "var(--card-muted)", border: "1px solid var(--card-border)" }}>
+                            {s.subject_code}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-center font-semibold" style={{ color: "#34d399" }}>
+                          {s.sem1_total !== null ? s.sem1_total.toFixed(1) : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-center font-semibold" style={{ color: "#6ee7b7" }}>
+                          {s.sem2_total !== null ? s.sem2_total.toFixed(1) : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {s.annual_avg !== null ? (
+                            <span className="font-bold text-sm px-2 py-0.5 rounded-full"
+                                  style={s.annual_avg >= 80
+                                    ? { color: "#4ade80", background: "rgba(34,197,94,0.12)", border: "1px solid rgba(34,197,94,0.25)" }
+                                    : s.annual_avg >= 50
+                                      ? { color: "#fbbf24", background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.25)" }
+                                      : { color: "#f87171", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.25)" }}>
+                              {s.annual_avg.toFixed(1)}
+                            </span>
+                          ) : <span style={{ color: "var(--card-muted)" }}>—</span>}
+                        </td>
+                        <td className="py-3 px-3 text-center font-bold"
+                            style={{ color: s.annual_avg !== null ? (s.annual_avg >= 50 ? "#4ade80" : "#f87171") : "var(--card-muted)" }}>
+                          {s.annual_avg !== null ? getGradeLetter(s.annual_avg, gradingScales) : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {pass !== null ? (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full"
+                                  style={pass
+                                    ? { background: "rgba(34,197,94,0.12)", color: "#4ade80", border: "1px solid rgba(34,197,94,0.25)" }
+                                    : { background: "rgba(239,68,68,0.12)", color: "#f87171", border: "1px solid rgba(239,68,68,0.25)" }}>
+                              {pass ? "PASS" : "FAIL"}
+                            </span>
+                          ) : <span style={{ color: "var(--card-muted)" }}>—</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Signature */}
+            <div className="grid grid-cols-3 gap-8 text-center px-8 py-6"
+                 style={{ borderTop: "1px solid var(--card-border)" }}>
+              {["Class Teacher", "School Principal", "Date"].map(label => (
+                <div key={label}>
+                  <div className="mb-2 h-8" style={{ borderBottom: "1px solid var(--card-border)" }} />
+                  <p className="text-xs" style={{ color: "var(--card-muted)" }}>{label}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── Published semester report card ──────────────────────────────── */}
+      {!loading && !error && published && semester !== "yearly" && (
         <div className="dk-card overflow-hidden p-0">
 
           {/* School banner */}
-          <div className="text-center bg-gradient-to-br from-[#1d4ed8] to-[#1e3a8a] py-5 px-4 text-white">
+          <div className="text-center bg-gradient-to-br from-emerald-600 to-teal-700 py-5 px-4 text-white">
             <h2 className="text-xl font-bold tracking-wide">SCHOOL MANAGEMENT SYSTEM</h2>
-            <p className="text-blue-200 text-sm mt-1">Official Student Report Card</p>
-            <p className="text-blue-300 text-xs mt-0.5">
+            <p className="text-emerald-200 text-sm mt-1">Official Student Report Card</p>
+            <p className="text-emerald-300 text-xs mt-0.5">
               Semester {semester}&nbsp;·&nbsp;Academic Year {new Date().getFullYear()}
             </p>
           </div>
@@ -433,8 +606,8 @@ export default function ReportCardPage() {
                   {
                     label: "Overall Avg",
                     value: overallAvg ?? "—",
-                    extra: overallAvg ? getGradeLetter(Number(overallAvg)) : null,
-                    style: { color: "#60a5fa", background: "rgba(59,130,246,0.06)" },
+                    extra: overallAvg ? getGradeLetter(Number(overallAvg), gradingScales) : null,
+                    style: { color: "#10b981", background: "rgba(16,185,129,0.06)" },
                   },
                   {
                     label: "Section Rank",
@@ -554,7 +727,7 @@ export default function ReportCardPage() {
                           <td className="py-3 px-3 text-center">
                             {avg != null ? (
                               <span className="font-bold text-sm px-2 py-1 rounded-md" style={gs}>
-                                {getGradeLetter(avg)}
+                                {getGradeLetter(avg, gradingScales)}
                               </span>
                             ) : (
                               <span className="text-xs" style={{ color: "var(--card-muted)" }}>—</span>

@@ -176,9 +176,9 @@ export default function StudentProfilePage() {
           <div
             className="w-20 h-20 rounded-full overflow-hidden flex-shrink-0 flex items-center justify-center text-2xl font-bold border-2"
             style={{
-              borderColor: "rgba(59,130,246,0.4)",
-              background:  "rgba(59,130,246,0.12)",
-              color:       "#60a5fa",
+              borderColor: "rgba(16,185,129,0.4)",
+              background:  "rgba(16,185,129,0.12)",
+              color:       "#10b981",
             }}
           >
             {profile.avatar_url
@@ -202,9 +202,9 @@ export default function StudentProfilePage() {
               <span
                 className="text-xs font-semibold px-2.5 py-1 rounded-full"
                 style={{
-                  background:  "rgba(59,130,246,0.12)",
-                  color:       "#60a5fa",
-                  border:      "1px solid rgba(59,130,246,0.25)",
+                  background:  "rgba(16,185,129,0.12)",
+                  color:       "#10b981",
+                  border:      "1px solid rgba(16,185,129,0.25)",
                 }}
               >
                 🎓 Student
