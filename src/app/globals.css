@@ -3,40 +3,41 @@
 @tailwind utilities;
 
 /* ─── CSS custom properties ─────────────────────────────────────────────────
-   Light mode values are the defaults.
-   Dark  mode values are applied when <html class="dark"> is present.
-   These drive every themed surface in one place.
+   UNIFIED LIGHT MODE DESIGN SYSTEM
+   Clean, professional light theme enforced across all teacher portal pages.
+   Dark mode properties remain as fallback but light mode is the standard.
 ────────────────────────────────────────────────────────────────────────────── */
 :root {
-  /* Sidebar */
+  /* Sidebar - Clean white with subtle borders */
   --sidebar-bg:        #ffffff;
   --sidebar-border:    #e5e7eb;        /* gray-200  */
   --sidebar-text:      #111827;        /* gray-900  */
   --sidebar-muted:     #6b7280;        /* gray-500  */
-  --sidebar-item-bg:   #f3f4f6;        /* gray-100  */
+  --sidebar-item-bg:   #f9fafb;        /* gray-50   */
   --sidebar-hover-bg:  #f3f4f6;        /* gray-100  */
   --sidebar-group-txt: #9ca3af;        /* gray-400  */
-  --sidebar-strip-bg:  #f3f4f6;        /* gray-100  */
+  --sidebar-strip-bg:  #f9fafb;        /* gray-50   */
   --sidebar-popup-bg:  #ffffff;
 
-  /* Header */
+  /* Header - Crisp white background */
   --header-bg:         #ffffff;
   --header-border:     #e5e7eb;
 
-  /* Main workspace */
-  --workspace-bg:      #f8fafc;        /* slate-50  */
+  /* Main workspace - Very light gray for subtle contrast */
+  --workspace-bg:      #f9fafb;        /* gray-50  */
 
-  /* Cards */
+  /* Cards - Pure white with defined borders */
   --card-bg:           #ffffff;
-  --card-border:       #e5e7eb;
-  --card-text:         #111827;
-  --card-muted:        #6b7280;
+  --card-border:       #e5e7eb;        /* gray-200  */
+  --card-text:         #111827;        /* gray-900  */
+  --card-muted:        #6b7280;        /* gray-500  */
 
-  /* Generic hover tints (used by dk-hover, buttons, rows) */
-  --hover-bg:          #f3f4f6;        /* gray-100 — visible on white  */
-  --hover-bg-strong:   #e5e7eb;        /* gray-200 — stronger tint     */
+  /* Generic hover tints - Light gray for interaction feedback */
+  --hover-bg:          #f3f4f6;        /* gray-100 */
+  --hover-bg-strong:   #e5e7eb;        /* gray-200 */
 }
 
+/* Dark mode theme - kept for user preference but light mode is primary */
 html.dark {
   /* Sidebar */
   --sidebar-bg:        #0f1729;
@@ -62,7 +63,7 @@ html.dark {
   --card-text:         #f1f5f9;
   --card-muted:        rgba(255,255,255,0.45);
 
-  /* Generic hover tints — dark-safe: subtle white overlay on dark bg */
+  /* Generic hover tints */
   --hover-bg:          rgba(255,255,255,0.07);
   --hover-bg-strong:   rgba(255,255,255,0.12);
 }

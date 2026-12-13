@@ -43,11 +43,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
 
-  let body: { class_id?: number; lock?: boolean };
+  let body: { class_id?: number; lock?: boolean; semester?: string };
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 
   const { class_id, lock } = body;
+  const semester = body.semester === "2" ? "2" : "1"; // default to Sem 1
   if (!class_id || typeof lock !== "boolean") {
     return NextResponse.json(
       { error: "class_id and lock (boolean) are required" },
@@ -123,12 +124,9 @@ export async function POST(req: NextRequest) {
 
     const pending: string[] = [];
     for (const s of subjects) {
-      const hasSem1 = graded.has(`${s.subject_id}_1`);
-      const hasSem2 = graded.has(`${s.subject_id}_2`);
-      if (!hasSem1 || !hasSem2) {
-        const missing = [!hasSem1 && "Sem I", !hasSem2 && "Sem II"]
-          .filter(Boolean).join(" & ");
-        pending.push(`${s.subject_name} (${missing} pending)`);
+      const hasSem = graded.has(`${s.subject_id}_${semester}`);
+      if (!hasSem) {
+        pending.push(`${s.subject_name} (Sem ${semester === "1" ? "I" : "II"} pending)`);
       }
     }
 

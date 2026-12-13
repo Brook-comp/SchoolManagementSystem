@@ -64,16 +64,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden: not your assignment" }, { status: 403 });
   }
 
-  // ── 2. Class lock guard ───────────────────────────────────────────────────
-  const classRows = await safeQuery<{ grades_locked: number | null; name: string; section: string }[]>(
-    `SELECT COALESCE(grades_locked, 0) AS grades_locked, name, section
-     FROM classes WHERE id = ? LIMIT 1`,
+  // ── 2. Class lock guard — per semester ───────────────────────────────────
+  // classes.grades_locked is class-wide (set when Sem 1 is finalized).
+  // We must NOT block Sem 2 submission because Sem 1 is locked.
+  // Instead check whether THIS specific semester's rows are already published.
+  const classRows = await safeQuery<{ name: string; section: string }[]>(
+    `SELECT name, section FROM classes WHERE id = ? LIMIT 1`,
     [class_id]
   );
   if (!classRows.length) {
     return NextResponse.json({ error: "Class not found" }, { status: 404 });
   }
-  if (classRows[0].grades_locked === 1) {
+
+  // Block only if this semester's rows are already published
+  const publishedCheck = await safeQuery<{ cnt: number }[]>(
+    `SELECT COUNT(*) AS cnt
+     FROM grades
+     WHERE class_id   = ?
+       AND subject_id = ?
+       AND semester   = ?
+       AND COALESCE(status, 'draft') = 'published'`,
+    [class_id, subject_id, semester]
+  );
+  if (Number(publishedCheck[0]?.cnt ?? 0) > 0) {
     return NextResponse.json(
       { error: "Grades are locked for this class. Contact the homeroom teacher." },
       { status: 403 }
@@ -98,13 +111,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // ── 4. Completeness check — every student must have total > 0 ────────────
+  // ── 4. Completeness check ─────────────────────────────────────────────────
+  // Fetch only students who are still actively enrolled AND have been graded
+  // (total > 0). Students with total = 0 — whether dropped/reassigned or
+  // simply never graded — are excluded from the mandatory-marks check so they
+  // never block submission for the students who do have marks.
+  // Note: the UPDATE in step 6 already filters `COALESCE(status,'draft')='draft'`
+  // so zero-total rows stay as drafts and are not flipped to 'submitted'.
   type GradeCheck = { student_id: number; total: number; student_name: string };
   const gradeRows = await safeQuery<GradeCheck[]>(
     `SELECT g.student_id, g.total, u.name AS student_name
      FROM   grades g
-     JOIN   users  u ON g.student_id = u.id
+     JOIN   users           u  ON g.student_id = u.id
+     JOIN   student_profiles sp ON sp.user_id  = g.student_id
+                                AND sp.class_id = g.class_id
      WHERE  g.class_id = ? AND g.subject_id = ? AND g.semester = ?
+       AND  g.total > 0
      ORDER  BY u.name`,
     [class_id, subject_id, semester]
   );
@@ -112,18 +134,6 @@ export async function POST(req: NextRequest) {
   if (gradeRows.length === 0) {
     return NextResponse.json(
       { error: "No grades have been saved yet. Save grades before submitting." },
-      { status: 422 }
-    );
-  }
-
-  const incomplete = gradeRows.filter(r => Number(r.total) === 0);
-  if (incomplete.length > 0) {
-    return NextResponse.json(
-      {
-        error:    "Incomplete marks",
-        message:  `${incomplete.length} student${incomplete.length !== 1 ? "s have" : " has"} no marks entered. All students must have marks before submission.`,
-        students: incomplete.map(r => r.student_name),
-      },
       { status: 422 }
     );
   }
@@ -151,7 +161,8 @@ export async function POST(req: NextRequest) {
        WHERE  class_id   = ?
          AND  subject_id = ?
          AND  semester   = ?
-         AND  COALESCE(status, 'draft') = 'draft'`,
+         AND  COALESCE(status, 'draft') = 'draft'
+         AND  total > 0`,
       [user.id, class_id, subject_id, semester]
     );
 

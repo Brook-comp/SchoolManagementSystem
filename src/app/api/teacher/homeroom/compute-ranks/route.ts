@@ -28,7 +28,7 @@
  *
  * Persistence
  * ───────────
- *   Writes to student_semester_summaries via INSERT … ON DUPLICATE KEY UPDATE
+ *   Writes to student_summaries via INSERT … ON DUPLICATE KEY UPDATE
  *   inside a single ACID transaction.  The existing grades.average / grades.rank
  *   columns are also updated (preserving backwards compatibility with the
  *   roster-grades endpoint which reads those columns for display).
@@ -130,11 +130,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
 
-  let body: { class_id?: number; academic_year?: string };
+  let body: { class_id?: number; academic_year?: string; semester?: string };
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 
   const { class_id } = body;
+  const semester = body.semester === "2" ? "2" : "1"; // default Sem 1
   if (!class_id || isNaN(Number(class_id))) {
     return NextResponse.json({ error: "class_id is required" }, { status: 400 });
   }
@@ -199,12 +200,10 @@ export async function POST(req: NextRequest) {
 
   const pendingSubjects: string[] = [];
   for (const s of allSubjects) {
-    const hasSem1 = submittedSet.has(`${s.subject_id}_1`);
-    const hasSem2 = submittedSet.has(`${s.subject_id}_2`);
-    if (!hasSem1 || !hasSem2) {
-      const missing = [!hasSem1 && "Sem I", !hasSem2 && "Sem II"]
-        .filter(Boolean).join(" & ");
-      pendingSubjects.push(`${s.subject_name} (${missing} pending)`);
+    const hasSem = submittedSet.has(`${s.subject_id}_${semester}`);
+    if (!hasSem) {
+      const semLabel = semester === "1" ? "Sem I" : "Sem II";
+      pendingSubjects.push(`${s.subject_name} (${semLabel} pending)`);
     }
   }
 
@@ -284,7 +283,7 @@ export async function POST(req: NextRequest) {
   const yearlyRanks = denseRank(avgEntries.map(e => ({ student_id: e.student_id, avg: e.yearly_avg })));
 
   // ── 8. ACID transaction ───────────────────────────────────────────────────────
-  //   a) INSERT … ON DUPLICATE KEY UPDATE into student_semester_summaries
+  //   a) INSERT … ON DUPLICATE KEY UPDATE into student_summaries
   //   b) UPDATE grades.average + grades.rank per semester row  (backwards compat)
   const conn: PoolConnection = await pool.getConnection();
   try {
@@ -295,9 +294,9 @@ export async function POST(req: NextRequest) {
       const sem2Rank   = sem2Ranks.get(e.student_id)   ?? null;
       const yearlyRank = yearlyRanks.get(e.student_id) ?? null;
 
-      // ── 8a. Persist to student_semester_summaries ─────────────────────────
+      // ── 8a. Persist to student_summaries ─────────────────────────
       await conn.execute<ResultSetHeader>(
-        `INSERT INTO student_semester_summaries
+        `INSERT INTO student_summaries
            (student_id, class_id, academic_year,
             sem1_total, sem1_avg, sem1_rank, sem1_subject_count,
             sem2_total, sem2_avg, sem2_rank, sem2_subject_count,
@@ -371,16 +370,23 @@ export async function POST(req: NextRequest) {
   }));
 
   // ── 10. Class-level summary ──────────────────────────────────────────────────
-  const withYearly  = results.filter(r => r.yearly_avg !== null);
-  const classAvg    = withYearly.length
-    ? round2(withYearly.reduce((s, r) => s + r.yearly_avg!, 0) / withYearly.length)
+  // Use yearly_avg when both semesters exist; fall back to the active semester's
+  // avg when only one semester has been computed (e.g. Sem 1 only).
+  const summaryAvgFn = (r: ComputedResult): number | null =>
+    r.yearly_avg ?? (semester === "1" ? r.sem1_avg : r.sem2_avg);
+  const summaryRankFn = (r: ComputedResult): number | null =>
+    r.yearly_rank ?? (semester === "1" ? r.sem1_rank : r.sem2_rank);
+
+  const withAvg   = results.filter(r => summaryAvgFn(r) !== null);
+  const classAvg  = withAvg.length
+    ? round2(withAvg.reduce((s, r) => s + summaryAvgFn(r)!, 0) / withAvg.length)
     : null;
 
-  const topEntry    = withYearly.find(r => r.yearly_rank === 1) ?? null;
-  const passCount   = withYearly.filter(r => r.yearly_avg! >= 50).length;
-  const failCount   = withYearly.filter(r => r.yearly_avg! < 50).length;
-  const passRate    = withYearly.length
-    ? round2((passCount / withYearly.length) * 100)
+  const topEntry  = withAvg.find(r => summaryRankFn(r) === 1) ?? null;
+  const passCount = withAvg.filter(r => summaryAvgFn(r)! >= 50).length;
+  const failCount = withAvg.filter(r => summaryAvgFn(r)! <  50).length;
+  const passRate  = withAvg.length
+    ? round2((passCount / withAvg.length) * 100)
     : 0;
 
   // Resolve top student's name for the summary card
@@ -396,7 +402,7 @@ export async function POST(req: NextRequest) {
   const summary: ClassSummary = {
     top_student_id:   topEntry?.student_id ?? null,
     top_student_name: topStudentName,
-    top_yearly_avg:   topEntry?.yearly_avg ?? null,
+    top_yearly_avg:   topEntry ? (summaryAvgFn(topEntry) ?? null) : null,
     class_avg:        classAvg,
     pass_count:       passCount,
     fail_count:       failCount,

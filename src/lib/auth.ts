@@ -18,7 +18,7 @@ const JWT_SECRET = (() => {
 export interface TokenPayload {
   id: number;
   username: string;
-  role: "admin" | "teacher" | "student";
+  role: "admin" | "teacher" | "student" | "super_admin";
   name: string;
 }
 

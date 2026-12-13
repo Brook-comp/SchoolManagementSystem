@@ -9,7 +9,7 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const user = getAuthUser();
-  if (!user || user.role !== "admin") redirect("/login");
+  if (!user || (user.role !== "admin" && user.role !== "super_admin")) redirect("/login");
 
   // Fetch avatar safely (column may not exist on first run)
   let avatarUrl: string | null = null;
@@ -24,7 +24,7 @@ export default async function AdminLayout({
   }
 
   return (
-    <AdminPortalLayout userName={user.name} avatarUrl={avatarUrl}>
+    <AdminPortalLayout userName={user.name} avatarUrl={avatarUrl} role={user.role as "admin" | "super_admin"}>
       {children}
     </AdminPortalLayout>
   );

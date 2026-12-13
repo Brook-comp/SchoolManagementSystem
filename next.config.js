@@ -8,7 +8,14 @@ const nextConfig = {
 
   experimental: {
     serverActions: {
-      bodySizeLimit: "50mb",
+      bodySizeLimit: "100mb",
+    },
+  },
+
+  // Allow large file uploads for study materials (up to 100MB)
+  api: {
+    bodyParser: {
+      sizeLimit: "100mb",
     },
   },
 };

@@ -6,6 +6,7 @@ import {
   Send, ChevronDown, ChevronUp, Search,
   ClipboardList, CheckCircle2, Clock, RefreshCw,
   Lock, LockOpen, BarChart2, ShieldAlert, Calculator,
+  Loader2, Download,
   Trophy, BookOpen, Table2, Sigma, Star, TrendingUp,
 } from "lucide-react";
 import type { SubjectStatus }       from "@/app/api/teacher/homeroom/grades-status/route";
@@ -77,7 +78,7 @@ function StatusPill({ submitted, label, ts }: { submitted: boolean; label: strin
     </div>
   ) : (
     <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border
-                     bg-amber-950/50 text-amber-300 border-amber-800">
+                     bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-800">
       <Clock className="w-3 h-3" />{label} Pending
     </span>
   );
@@ -86,7 +87,7 @@ function StatusPill({ submitted, label, ts }: { submitted: boolean; label: strin
 function TeacherChip({ name }: { name: string }) {
   return (
     <div className="flex items-center gap-2">
-      <div className="w-7 h-7 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center
+      <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center
                       justify-center text-xs font-bold flex-shrink-0">
         {initials(name)}
       </div>
@@ -98,10 +99,10 @@ function TeacherChip({ name }: { name: string }) {
 function RankBadge({ rank }: { rank: number | null }) {
   if (rank === null) return <span className="text-xs" style={{ color: "var(--card-muted)" }}>—</span>;
   const cls =
-    rank === 1 ? "bg-amber-950/60 text-amber-300 border-amber-700"  :
-    rank === 2 ? "bg-slate-800    text-slate-300 border-slate-600"  :
-    rank === 3 ? "bg-orange-950   text-orange-300 border-orange-700" :
-                 "bg-slate-900    text-slate-400  border-slate-700";
+    rank === 1 ? "bg-amber-100  dark:bg-amber-950/60 text-amber-700  dark:text-amber-300 border-amber-300  dark:border-amber-700"  :
+    rank === 2 ? "bg-slate-100  dark:bg-slate-800    text-slate-700  dark:text-slate-300  border-slate-300  dark:border-slate-600"  :
+    rank === 3 ? "bg-orange-100 dark:bg-orange-950   text-orange-700 dark:text-orange-300 border-orange-300 dark:border-orange-700" :
+                 "bg-gray-100   dark:bg-slate-900     text-gray-600   dark:text-slate-400  border-gray-300   dark:border-slate-700";
   return (
     <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${cls}`}>
       {rank === 1 && <Trophy className="w-2.5 h-2.5" />}#{rank}
@@ -111,9 +112,408 @@ function RankBadge({ rank }: { rank: number | null }) {
 
 function AvgBadge({ average }: { average: number | null }) {
   if (average === null) return <span className="text-xs" style={{ color: "var(--card-muted)" }}>—</span>;
-  const c = average >= 85 ? "text-emerald-400" : average >= 70 ? "text-blue-400" : average >= 50 ? "text-amber-400" : "text-red-400";
+  const c = average >= 85 ? "text-emerald-600 dark:text-emerald-400" : average >= 70 ? "text-blue-600 dark:text-blue-400" : average >= 50 ? "text-amber-600 dark:text-amber-400" : "text-red-600 dark:text-red-400";
   return <span className={`text-sm font-bold tabular-nums ${c}`}>{average.toFixed(2)}</span>;
 }
+
+// ─── Matrix Export Helper ─────────────────────────────────────────────────────
+
+// Resolved dynamically at call-time via scales param; hardcoded fallback only.
+function letterGrade(score: number, scales?: { min_percent: number; letter: string }[]): string {
+  if (scales && scales.length > 0) {
+    const sorted = [...scales].sort((a, b) => b.min_percent - a.min_percent);
+    for (const s of sorted) if (score >= s.min_percent) return s.letter;
+    return "F";
+  }
+  if (score >= 90) return "A+"; if (score >= 85) return "A";  if (score >= 80) return "A−";
+  if (score >= 75) return "B+"; if (score >= 70) return "B";  if (score >= 65) return "B−";
+  if (score >= 60) return "C+"; if (score >= 55) return "C";  if (score >= 50) return "C−";
+  if (score >= 40) return "D";  return "F";
+}
+
+function exportMatrixMarkSheet(data: RosterGradesPayload, className: string, section: string, semester: "1" | "2", scales?: { min_percent: number; letter: string }[]) {
+  // Get all subjects from students' subject_marks
+  const subjectMap = new Map<number, { name: string; code: string }>();
+  
+  for (const student of data.students) {
+    for (const [subId, mark] of Object.entries(student.subject_marks)) {
+      const id = Number(subId);
+      if (!subjectMap.has(id)) {
+        subjectMap.set(id, { name: mark.subject_name, code: mark.subject_code });
+      }
+    }
+  }
+  
+  // Sort subjects alphabetically
+  const subjects = Array.from(subjectMap.entries())
+    .sort((a, b) => a[1].name.localeCompare(b[1].name))
+    .map(([id, info]) => ({ id, ...info }));
+
+  // Build CSV header
+  const headers = [
+    "No.",
+    "Student Name",
+    ...subjects.map(s => s.name),
+    "Total",
+    "Average",
+    "Rank",
+    "Grade",
+    "Status"
+  ];
+
+  // Sort students alphabetically
+  const sortedStudents = [...data.students].sort((a, b) => 
+    a.name.localeCompare(b.name)
+  );
+
+  // Build data rows
+  const dataRows = sortedStudents.map((student, index) => {
+    const row: string[] = [
+      String(student.roll_number ?? index + 1),
+      student.name,
+    ];
+
+    // Add subject scores
+    let total = 0;
+    let count = 0;
+    
+    for (const subject of subjects) {
+      const mark = student.subject_marks[subject.id];
+      let score: number | null = null;
+      
+      if (semester === "1" && mark?.sem1) {
+        score = mark.sem1.subject_total;
+      } else if (semester === "2" && mark?.sem2) {
+        score = mark.sem2.subject_total;
+      }
+      
+      if (score !== null && score > 0) {
+        row.push(score.toFixed(2));
+        total += score;
+        count++;
+      } else {
+        row.push("-");
+      }
+    }
+
+    // Calculate average for this semester
+    const average = count > 0 ? total / count : 0;
+    const rank = semester === "1" ? student.sem1_rank : student.sem2_rank;
+    const grade = average > 0 ? letterGrade(average) : "-";
+    const status = average >= 50 ? "Pass" : average > 0 ? "Fail" : "-";
+
+    row.push(
+      total > 0 ? total.toFixed(2) : "-",
+      average > 0 ? average.toFixed(2) : "-",
+      rank ? String(rank) : "-",
+      grade,
+      status
+    );
+
+    return row;
+  });
+
+  // Create CSV content
+  const csvContent = [headers, ...dataRows]
+    .map(row => row.map(cell => {
+      const str = String(cell);
+      if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }).join(","))
+    .join("\n");
+
+  // Download
+  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.setAttribute("href", url);
+  link.setAttribute("download", `${className}_Sec${section}_Matrix_Sem${semester}_${new Date().toISOString().split("T")[0]}.csv`);
+  link.style.visibility = "hidden";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+async function exportAnnualMatrixMarkSheet(classId: number, className: string, section: string, scales?: { min_percent: number; letter: string }[]) {
+  try {
+    // Fetch both semesters with real database data
+    const [sem1Res, sem2Res] = await Promise.all([
+      fetch(`/api/teacher/homeroom/roster-grades?class_id=${classId}&semester=1`),
+      fetch(`/api/teacher/homeroom/roster-grades?class_id=${classId}&semester=2`)
+    ]);
+
+    if (!sem1Res.ok || !sem2Res.ok) {
+      alert("Failed to fetch semester data for annual export");
+      return;
+    }
+
+    const sem1Data: RosterGradesPayload = await sem1Res.json();
+    const sem2Data: RosterGradesPayload = await sem2Res.json();
+
+    // Extract all unique subjects from both semesters
+    const subjectMap = new Map<number, { name: string; code: string }>();
+    
+    for (const student of [...sem1Data.students, ...sem2Data.students]) {
+      for (const [subId, mark] of Object.entries(student.subject_marks)) {
+        const id = Number(subId);
+        if (!subjectMap.has(id)) {
+          subjectMap.set(id, { name: mark.subject_name, code: mark.subject_code });
+        }
+      }
+    }
+    
+    // Sort subjects alphabetically by name
+    const subjects = Array.from(subjectMap.entries())
+      .sort((a, b) => a[1].name.localeCompare(b[1].name))
+      .map(([id, info]) => ({ id, ...info }));
+
+    // Build comprehensive student data structure with real scores
+    const studentMap = new Map<number, {
+      name: string;
+      roll_number: number | null;
+      subject_marks: Record<number, { sem1: number | null; sem2: number | null }>;
+    }>();
+
+    // Process Semester 1 data - extract real subject totals
+    for (const student of sem1Data.students) {
+      const subjectMarks: Record<number, { sem1: number | null; sem2: number | null }> = {};
+      
+      for (const subject of subjects) {
+        subjectMarks[subject.id] = { sem1: null, sem2: null };
+      }
+      
+      for (const [subId, mark] of Object.entries(student.subject_marks)) {
+        const id = Number(subId);
+        if (mark.sem1 && mark.sem1.subject_total !== null) {
+          subjectMarks[id] = { sem1: mark.sem1.subject_total, sem2: null };
+        }
+      }
+      
+      studentMap.set(student.user_id, {
+        name: student.name,
+        roll_number: student.roll_number,
+        subject_marks: subjectMarks
+      });
+    }
+
+    // Process Semester 2 data - merge with Semester 1
+    for (const student of sem2Data.students) {
+      const existing = studentMap.get(student.user_id);
+      
+      if (existing) {
+        // Student exists from Sem1, add Sem2 scores
+        for (const [subId, mark] of Object.entries(student.subject_marks)) {
+          const id = Number(subId);
+          if (mark.sem2 && mark.sem2.subject_total !== null) {
+            if (existing.subject_marks[id]) {
+              existing.subject_marks[id].sem2 = mark.sem2.subject_total;
+            } else {
+              existing.subject_marks[id] = { sem1: null, sem2: mark.sem2.subject_total };
+            }
+          }
+        }
+      } else {
+        // New student only in Sem2
+        const subjectMarks: Record<number, { sem1: number | null; sem2: number | null }> = {};
+        
+        for (const subject of subjects) {
+          subjectMarks[subject.id] = { sem1: null, sem2: null };
+        }
+        
+        for (const [subId, mark] of Object.entries(student.subject_marks)) {
+          const id = Number(subId);
+          if (mark.sem2 && mark.sem2.subject_total !== null) {
+            subjectMarks[id] = { sem1: null, sem2: mark.sem2.subject_total };
+          }
+        }
+        
+        studentMap.set(student.user_id, {
+          name: student.name,
+          roll_number: student.roll_number,
+          subject_marks: subjectMarks
+        });
+      }
+    }
+
+    if (studentMap.size === 0) {
+      alert("No student data found for annual export");
+      return;
+    }
+
+    // Sort students alphabetically A-Z by name
+    const sortedStudents = Array.from(studentMap.entries())
+      .sort((a, b) => a[1].name.localeCompare(b[1].name));
+
+    // Build CSV header with single subject columns
+    const headers = [
+      "No.",
+      "Student Name",
+      "Period",
+      ...subjects.map(s => s.name),
+      "Total",
+      "Average",
+      "Rank",
+      "Grade",
+      "Status"
+    ];
+
+    // Build data rows - 3 rows per student (Sem1, Sem2, Annual)
+    const dataRows: string[][] = [];
+
+    sortedStudents.forEach(([userId, student], studentIndex) => {
+      const rollNo = String(student.roll_number ?? studentIndex + 1);
+      const studentName = student.name;
+
+      // Calculate totals and averages for each period
+      let sem1Total = 0;
+      let sem1Count = 0;
+      let sem2Total = 0;
+      let sem2Count = 0;
+
+      const sem1Scores: (number | null)[] = [];
+      const sem2Scores: (number | null)[] = [];
+      const annualScores: (number | null)[] = [];
+
+      subjects.forEach(subject => {
+        const marks = student.subject_marks[subject.id];
+        const s1 = marks?.sem1 ?? null;
+        const s2 = marks?.sem2 ?? null;
+
+        sem1Scores.push(s1);
+        sem2Scores.push(s2);
+
+        if (s1 !== null) {
+          sem1Total += s1;
+          sem1Count++;
+        }
+        if (s2 !== null) {
+          sem2Total += s2;
+          sem2Count++;
+        }
+
+        // Calculate annual average per subject
+        if (s1 !== null && s2 !== null) {
+          annualScores.push((s1 + s2) / 2);
+        } else if (s1 !== null) {
+          annualScores.push(s1);
+        } else if (s2 !== null) {
+          annualScores.push(s2);
+        } else {
+          annualScores.push(null);
+        }
+      });
+
+      const sem1Avg = sem1Count > 0 ? sem1Total / sem1Count : 0;
+      const sem2Avg = sem2Count > 0 ? sem2Total / sem2Count : 0;
+
+      // Calculate annual total and average
+      let annualTotal = 0;
+      let annualCount = 0;
+      annualScores.forEach(score => {
+        if (score !== null) {
+          annualTotal += score;
+          annualCount++;
+        }
+      });
+      const annualAvg = annualCount > 0 ? annualTotal / annualCount : 0;
+
+      // Row 1: Semester 1
+      const row1: string[] = [
+        rollNo,
+        studentName,
+        "Sem 1",
+        ...sem1Scores.map(s => s !== null ? s.toFixed(2) : "-"),
+        sem1Total > 0 ? sem1Total.toFixed(2) : "-",
+        sem1Avg > 0 ? sem1Avg.toFixed(2) : "-",
+        "-",
+        sem1Avg > 0 ? letterGrade(sem1Avg) : "-",
+        "-"
+      ];
+
+      // Row 2: Semester 2
+      const row2: string[] = [
+        rollNo,
+        studentName,
+        "Sem 2",
+        ...sem2Scores.map(s => s !== null ? s.toFixed(2) : "-"),
+        sem2Total > 0 ? sem2Total.toFixed(2) : "-",
+        sem2Avg > 0 ? sem2Avg.toFixed(2) : "-",
+        "-",
+        sem2Avg > 0 ? letterGrade(sem2Avg) : "-",
+        "-"
+      ];
+
+      // Row 3: Annual (with rank and status)
+      // Determine promotion status
+      let status = "-";
+      if (annualAvg >= 50) {
+        status = "Promoted";
+      } else if (annualAvg >= 40) {
+        status = "Conditional";
+      } else if (annualAvg > 0) {
+        status = "Retained";
+      }
+
+      const row3: string[] = [
+        rollNo,
+        studentName,
+        "Annual",
+        ...annualScores.map(s => s !== null ? s.toFixed(2) : "-"),
+        annualTotal > 0 ? annualTotal.toFixed(2) : "-",
+        annualAvg > 0 ? annualAvg.toFixed(2) : "-",
+        "-", // Rank will be calculated after all students are processed
+        annualAvg > 0 ? letterGrade(annualAvg) : "-",
+        status
+      ];
+
+      dataRows.push(row1, row2, row3);
+    });
+
+    // Calculate ranks based on annual averages (from every 3rd row)
+    const annualRows = dataRows.filter((_, idx) => (idx + 1) % 3 === 0);
+    const studentsWithAvg = annualRows.map((row, idx) => ({
+      rowIndex: idx * 3 + 2, // Actual index in dataRows
+      avg: row[4 + subjects.length] !== "-" ? parseFloat(row[4 + subjects.length]) : 0
+    }));
+
+    // Sort by average descending and assign ranks
+    studentsWithAvg.sort((a, b) => b.avg - a.avg);
+    studentsWithAvg.forEach((item, rank) => {
+      if (item.avg > 0) {
+        dataRows[item.rowIndex][5 + subjects.length] = String(rank + 1);
+      }
+    });
+
+    // Create CSV content
+    const csvContent = [headers, ...dataRows]
+      .map(row => row.map(cell => {
+        const str = String(cell);
+        if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+          return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+      }).join(","))
+      .join("\n");
+
+    // Download CSV with UTF-8 BOM for Excel compatibility
+    const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${className}_Sec${section}_Annual_3Row_${new Date().toISOString().split("T")[0]}.csv`);
+    link.style.visibility = "hidden";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch (error) {
+    console.error("Annual export error:", error);
+    alert("Failed to export annual matrix. Please try again.");
+  }
+}
+
+// ─── Component helpers continue ───────────────────────────────────────────────
 
 function ProgressBar({ value, max, color = "bg-emerald-500" }: { value: number; max: number; color?: string }) {
   const pct = max === 0 ? 0 : Math.min(100, Math.round((value / max) * 100));
@@ -138,13 +538,17 @@ function ProgressBar({ value, max, color = "bg-emerald-500" }: { value: number; 
 function RankEngine({
   classId,
   locked,
+  ranksComputed,
+  semester,
   academicYear,
   onComputed,
 }: {
-  classId:      number;
-  locked:       boolean;
-  academicYear: string;
-  onComputed:   (summary: ClassSummary, results: ComputedResult[]) => void;
+  classId:       number;
+  locked:        boolean;
+  ranksComputed: boolean;
+  semester:      "1" | "2" | "yearly";
+  academicYear:  string;
+  onComputed:    (summary: ClassSummary, results: ComputedResult[]) => void;
 }) {
   const [busy,    setBusy]    = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -157,7 +561,7 @@ function RankEngine({
       const res = await fetch("/api/teacher/homeroom/compute-ranks", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ class_id: classId, academic_year: academicYear }),
+        body:    JSON.stringify({ class_id: classId, academic_year: academicYear, semester: semester === "yearly" ? "1" : semester }),
       });
       const d = await res.json().catch(() => ({})) as {
         success?: boolean;
@@ -206,20 +610,22 @@ function RankEngine({
       >
         {/* Icon + description */}
         <div className="flex items-start gap-3 flex-1">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${locked ? "bg-indigo-500/20" : "bg-slate-700/50"}`}>
-            <Sigma className={`w-5 h-5 ${locked ? "text-indigo-400" : "text-slate-500"}`} />
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${(locked || ranksComputed) ? "bg-indigo-500/20" : "bg-gray-100 dark:bg-slate-700/50"}`}>
+            <Sigma className={`w-5 h-5 ${(locked || ranksComputed) ? "text-indigo-400" : "text-gray-400 dark:text-slate-500"}`} />
           </div>
           <div>
             <p className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>
-              Calculate Semester / Yearly Ranks
+              {semester === "yearly" ? "Calculate Yearly Cumulative Ranks" : "Calculate Semester / Yearly Ranks"}
             </p>
             <p className="text-xs mt-0.5" style={{ color: "var(--card-muted)" }}>
-              {locked
-                ? "Compute Sem I, Sem II, and Yearly averages with dense tie-aware ranks. Saves to student_semester_summaries."
-                : "Grades must be finalized and locked before computing ranks."}
+              {ranksComputed
+                ? "Ranks already computed. Click to recalculate and overwrite with the latest data."
+                : locked
+                  ? "Compute Sem I, Sem II, and Yearly averages with dense tie-aware ranks."
+                  : "Grades must be finalized and locked before computing ranks."}
             </p>
-            {!locked && (
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-400">
+            {!locked && !ranksComputed && (
+              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 dark:text-amber-400">
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                 Lock grades first to enable rank computation.
               </div>
@@ -230,16 +636,16 @@ function RankEngine({
         {/* Action */}
         <button
           onClick={() => setConfirm(true)}
-          disabled={!locked || busy}
+          disabled={(!locked && !ranksComputed) || busy}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold
-                      transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-            locked
+                      transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+            (locked || ranksComputed)
               ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
-              : "bg-slate-700/60 border border-slate-700 text-slate-500"
+              : "bg-gray-100 dark:bg-slate-700/60 border border-gray-300 dark:border-slate-700 text-gray-400 dark:text-slate-500"
           }`}
         >
           <Calculator className="w-4 h-4" />
-          {busy ? "Computing…" : "Calculate Semester / Yearly Ranks"}
+          {busy ? "Computing…" : semester === "yearly" ? "Calculate Yearly Cumulative Ranks" : "Calculate Semester / Yearly Ranks"}
         </button>
       </div>
 
@@ -251,7 +657,7 @@ function RankEngine({
         >
           <p className="text-sm flex-1" style={{ color: "var(--card-text)" }}>
             This will compute 3-tier averages and dense ranks for all students, then persist
-            results to <code className="text-indigo-400 text-xs">student_semester_summaries</code>.
+            results to <code className="text-indigo-400 text-xs">student_summaries</code>.
             Previous values will be overwritten. Continue?
           </p>
           <div className="flex gap-2 shrink-0">
@@ -285,7 +691,7 @@ function RankEngine({
           {!msg.ok && pending.length > 0 && (
             <ul className="mt-2 space-y-0.5">
               {pending.map((p, i) => (
-                <li key={i} className="text-xs text-amber-400 flex items-center gap-1.5">
+                <li key={i} className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                   <Clock className="w-3 h-3 shrink-0" /> {p}
                 </li>
               ))}
@@ -463,7 +869,7 @@ function ClassSummaryPanel({ summary }: { summary: ClassSummary }) {
 
 
 
-function PublishButton({ classId, ranksComputed, published, onPublished }: { classId: number; ranksComputed: boolean; published: boolean; onPublished: () => void }) {
+function PublishButton({ classId, semester, locked, ranksComputed, published, onPublished }: { classId: number; semester: "1" | "2" | "yearly"; locked: boolean; ranksComputed: boolean; published: boolean; onPublished: () => void }) {
   const [busy, setBusy]       = useState(false);
   const [msg, setMsg]         = useState<{ ok: boolean; text: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -473,17 +879,19 @@ function PublishButton({ classId, ranksComputed, published, onPublished }: { cla
     try {
       const res = await fetch("/api/teacher/homeroom/publish", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body:   JSON.stringify({ class_id: classId }),
+        body:   JSON.stringify({ class_id: classId, semester }),
       });
       const d = await res.json().catch(() => ({})) as { success?: boolean; error?: string };
       if (!res.ok) { setMsg({ ok: false, text: d.error ?? "Publication failed." }); return; }
-      setMsg({ ok: true, text: "Report cards published successfully to students & parents." });
+      setMsg({ ok: true, text: semester === "yearly"
+        ? "Yearly report cards published successfully to students & parents."
+        : `Semester ${semester} report cards published successfully to students & parents.` });
       onPublished();
     } catch { setMsg({ ok: false, text: "Network error. Please try again." }); }
     finally { setBusy(false); }
   }
 
-  const canPublish = ranksComputed && !published;
+  const canPublish = locked && ranksComputed && !published;
   return (
     <section className="rounded-2xl border" style={{ backgroundColor: published ? "rgba(34,197,94,0.06)" : "var(--card-bg)", borderColor: published ? "rgb(34,194,102)" : canPublish ? "rgba(34,197,94,0.4)" : "var(--card-border)" }}>
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 px-5 py-5" style={{ borderBottom: msg || confirm ? "1px solid var(--card-border)" : undefined }}>
@@ -492,11 +900,15 @@ function PublishButton({ classId, ranksComputed, published, onPublished }: { cla
             <CheckCircle2 className={`w-5 h-5 ${published ? "text-emerald-400" : canPublish ? "text-green-400" : "text-slate-500"}`} />
           </div>
           <div>
-            <p className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>{published ? "Report Cards Published" : "Publish Report Cards"}</p>
-            <p className="text-xs mt-0.5" style={{ color: "var(--card-muted)" }}>
-              {published ? "Report cards have been shared with students and parents." : ranksComputed ? "All prerequisites met. Ready to publish report cards." : "Ranks must be computed before publishing."}
+            <p className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>
+              {published
+                ? semester === "yearly" ? "Yearly Report Cards Published" : `Semester ${semester} Report Cards Published`
+                : semester === "yearly" ? "Publish Yearly Report Cards" : `Publish Semester ${semester} Report Cards`}
             </p>
-            {!canPublish && !published && <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-400"><ShieldAlert className="w-3.5 h-3.5 shrink-0" />Compute grades and ranks first to enable publishing.</div>}
+            <p className="text-xs mt-0.5" style={{ color: "var(--card-muted)" }}>
+              {published ? "Report cards have been shared with students and parents." : canPublish ? "All prerequisites met. Ready to publish report cards." : !locked ? "Finalize & lock grades first before publishing." : "Calculate ranks before publishing."}
+            </p>
+            {!canPublish && !published && <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 dark:text-amber-400"><ShieldAlert className="w-3.5 h-3.5 shrink-0" />Compute grades and ranks first to enable publishing.</div>}
           </div>
         </div>
         <div className="flex-shrink-0">
@@ -506,7 +918,8 @@ function PublishButton({ classId, ranksComputed, published, onPublished }: { cla
             </div>
           ) : (
             <button onClick={() => setConfirm(true)} disabled={!canPublish || busy}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${canPublish ? "bg-green-600 hover:bg-green-500 text-white shadow-sm" : "bg-slate-700/60 border border-slate-700 text-slate-500"}`}>
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                canPublish ? "bg-green-600 hover:bg-green-500 text-white shadow-sm" : "bg-gray-100 dark:bg-slate-700/60 border border-gray-300 dark:border-slate-700 text-gray-400 dark:text-slate-500"}`}>
               <CheckCircle2 className="w-4 h-4" />{busy ? "Publishing…" : "Publish Report Cards"}
             </button>
           )}
@@ -532,7 +945,7 @@ function PublishButton({ classId, ranksComputed, published, onPublished }: { cla
 
 // ─── FinalizeLock ─────────────────────────────────────────────────────────────
 
-function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { classId: number; allSubmitted: boolean; initialLocked: boolean; onLockChange: (locked: boolean) => void }) {
+function FinalizeLock({ classId, semester, allSubmitted, initialLocked, onLockChange }: { classId: number; semester: "1" | "2"; allSubmitted: boolean; initialLocked: boolean; onLockChange: (locked: boolean) => void }) {
   const [locked,  setLocked]  = useState(initialLocked);
   const [busy,    setBusy]    = useState(false);
   const [msg,     setMsg]     = useState<{ ok: boolean; text: string; pending?: string[] } | null>(null);
@@ -545,7 +958,7 @@ function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { 
     try {
       const res = await fetch("/api/teacher/homeroom/finalize", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body:   JSON.stringify({ class_id: classId, lock }),
+        body:   JSON.stringify({ class_id: classId, lock, semester }),
       });
       const d = await res.json().catch(() => ({})) as { success?: boolean; locked?: boolean; error?: string; pending?: string[] };
       if (!res.ok) { setMsg({ ok: false, text: d.error ?? "Operation failed.", pending: d.pending }); return; }
@@ -569,18 +982,18 @@ function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { 
             <p className="text-xs mt-0.5" style={{ color: "var(--card-muted)" }}>
               {locked ? "All subject grades are locked. Unlock to allow further edits." : allSubmitted ? "All subjects submitted. Ready to finalize." : "Waiting for all subjects to be submitted before locking."}
             </p>
-            {!allSubmitted && !locked && <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-400"><ShieldAlert className="w-3.5 h-3.5 shrink-0" />All subjects must have Sem I &amp; Sem II marks submitted to enable locking.</div>}
+            {!allSubmitted && !locked && <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 dark:text-amber-400"><ShieldAlert className="w-3.5 h-3.5 shrink-0" />All subjects must have Semester {semester} marks submitted to enable locking.</div>}
           </div>
         </div>
         <div className="flex-shrink-0">
           {locked ? (
             <button onClick={() => setConfirm(true)} disabled={busy}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-slate-700/60 border border-slate-600 text-slate-300 hover:bg-slate-700 transition-colors disabled:opacity-40">
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 dark:bg-slate-700/60 border border-gray-300 dark:border-slate-600 text-gray-700 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50">
               <LockOpen className="w-4 h-4" />Unlock Grades
             </button>
           ) : (
             <button onClick={() => setConfirm(true)} disabled={!canLock || busy}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${canLock ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm" : "bg-slate-700/60 border border-slate-700 text-slate-500"}`}>
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${canLock ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm" : "bg-gray-100 dark:bg-slate-700/60 border border-gray-300 dark:border-slate-700 text-gray-400 dark:text-slate-500"}`}>
               <Lock className="w-4 h-4" />{busy ? "Processing…" : "Finalize & Lock"}
             </button>
           )}
@@ -606,7 +1019,7 @@ function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { 
           {!msg.ok && msg.pending && msg.pending.length > 0 && (
             <ul className="mt-2 space-y-0.5">
               {msg.pending.map((p, i) => (
-                <li key={i} className="text-xs text-amber-400 flex items-center gap-1.5">
+                <li key={i} className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                   <Clock className="w-3 h-3 shrink-0" />{p}
                 </li>
               ))}
@@ -625,15 +1038,17 @@ function FinalizeLock({ classId, allSubmitted, initialLocked, onLockChange }: { 
 // ─────────────────────────────────────────────────────────────────────────────
 
 function SubjectTracker({
-  classId, classLabel, onStatusChange,
+  classId, classLabel, semester, onStatusChange,
 }: {
   classId:        number;
   classLabel:     string;
+  semester:       "1" | "2";
   onStatusChange: (allSubmitted: boolean, subjects: SubjectStatus[]) => void;
 }) {
-  const [subjects, setSubjects] = useState<SubjectStatus[]>([]);
-  const [loading,  setLoading]  = useState(true);
-  const [error,    setError]    = useState<string | null>(null);
+  const [subjects,   setSubjects]   = useState<SubjectStatus[]>([]);
+  const [loading,    setLoading]    = useState(true);
+  const [error,      setError]      = useState<string | null>(null);
+  const [unlocking,  setUnlocking]  = useState<string | null>(null); // "subjectId_semester"
   const cbRef = useRef(onStatusChange);
   cbRef.current = onStatusChange;
 
@@ -647,14 +1062,38 @@ function SubjectTracker({
       .then(data => {
         const safe = Array.isArray(data) ? data : [];
         setSubjects(safe);
-        const allDone = safe.length > 0 && safe.every(s => s.sem1_submitted && s.sem2_submitted);
+        const allDone = safe.length > 0 && safe.every(s =>
+          semester === "1" ? s.sem1_submitted : s.sem2_submitted
+        );
         cbRef.current(allDone, safe);
       })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
-  }, [classId]);
+  }, [classId, semester]);
 
   useEffect(() => { load(); }, [load]);
+
+  async function handleUnlock(subjectId: number, semester: "1" | "2") {
+    const key = `${subjectId}_${semester}`;
+    setUnlocking(key);
+    try {
+      const res = await fetch("/api/teacher/homeroom/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ class_id: classId, subject_id: subjectId, semester }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({})) as { error?: string };
+        alert(d.error ?? "Failed to unlock grades.");
+        return;
+      }
+      load(); // refresh the tracker
+    } catch {
+      alert("Network error — could not unlock grades.");
+    } finally {
+      setUnlocking(null);
+    }
+  }
 
   const sem1Done = subjects.filter(s => s.sem1_submitted).length;
   const sem2Done = subjects.filter(s => s.sem2_submitted).length;
@@ -690,9 +1129,9 @@ function SubjectTracker({
       {!loading && !error && total > 0 && (
         <div className="grid grid-cols-3 text-center text-xs" style={{ borderBottom: "1px solid var(--card-border)" }}>
           {[
-            { label: "Subjects",    value: String(total),           color: "text-slate-300" },
-            { label: "Sem I Done",  value: `${sem1Done}/${total}`,  color: sem1Done === total ? "text-emerald-400" : "text-amber-400" },
-            { label: "Sem II Done", value: `${sem2Done}/${total}`,  color: sem2Done === total ? "text-emerald-400" : "text-amber-400" },
+            { label: "Subjects",    value: String(total),           color: "" },
+            { label: "Sem I Done",  value: `${sem1Done}/${total}`,  color: sem1Done === total ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400" },
+            { label: "Sem II Done", value: `${sem2Done}/${total}`,  color: sem2Done === total ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400" },
           ].map(({ label, value, color }, i) => (
             <div key={label} className="px-4 py-3" style={i < 2 ? { borderRight: "1px solid var(--card-border)" } : undefined}>
               <p className={`text-base font-bold ${color}`}>{value}</p>
@@ -730,6 +1169,7 @@ function SubjectTracker({
                     <th className="text-left px-4 py-2.5">Semester I</th>
                     <th className="text-left px-4 py-2.5">Semester II</th>
                     <th className="text-center px-4 py-2.5">Students</th>
+                    <th className="text-center px-4 py-2.5">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -750,6 +1190,42 @@ function SubjectTracker({
                           {s.sem1_submitted && <span style={{ color: "var(--card-muted)" }}>I: <strong style={{ color: "var(--card-text)" }}>{s.sem1_student_count}</strong></span>}
                           {s.sem2_submitted && <span style={{ color: "var(--card-muted)" }}>II: <strong style={{ color: "var(--card-text)" }}>{s.sem2_student_count}</strong></span>}
                           {!s.sem1_submitted && !s.sem2_submitted && <span style={{ color: "var(--card-muted)" }}>—</span>}
+                        </div>
+                      </td>
+                      {/* ── Unlock actions ── */}
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col items-center gap-1.5">
+                          {s.sem1_submitted && (
+                            <button
+                              onClick={() => handleUnlock(s.subject_id, "1")}
+                              disabled={unlocking === `${s.subject_id}_1`}
+                              title="Reopen Sem I for revision"
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed
+                                         bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/30
+                                         hover:bg-amber-100 dark:hover:bg-amber-500/20"
+                            >
+                              {unlocking === `${s.subject_id}_1`
+                                ? <><Loader2 className="w-3 h-3 animate-spin" />Unlocking…</>
+                                : <><LockOpen className="w-3 h-3" />Unlock Sem I</>}
+                            </button>
+                          )}
+                          {s.sem2_submitted && (
+                            <button
+                              onClick={() => handleUnlock(s.subject_id, "2")}
+                              disabled={unlocking === `${s.subject_id}_2`}
+                              title="Reopen Sem II for revision"
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed
+                                         bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/30
+                                         hover:bg-amber-100 dark:hover:bg-amber-500/20"
+                            >
+                              {unlocking === `${s.subject_id}_2`
+                                ? <><Loader2 className="w-3 h-3 animate-spin" />Unlocking…</>
+                                : <><LockOpen className="w-3 h-3" />Unlock Sem II</>}
+                            </button>
+                          )}
+                          {!s.sem1_submitted && !s.sem2_submitted && (
+                            <span className="text-[11px]" style={{ color: "var(--card-muted)" }}>—</span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -776,6 +1252,31 @@ function SubjectTracker({
                       {s.sem1_submitted && <>Sem I: <strong style={{ color: "var(--card-text)" }}>{s.sem1_student_count}</strong> students &nbsp;</>}
                       {s.sem2_submitted && <>Sem II: <strong style={{ color: "var(--card-text)" }}>{s.sem2_student_count}</strong> students</>}
                     </p>
+                  )}
+                  {/* Unlock buttons — mobile */}
+                  {(s.sem1_submitted || s.sem2_submitted) && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {s.sem1_submitted && (
+                        <button
+                          onClick={() => handleUnlock(s.subject_id, "1")}
+                          disabled={unlocking === `${s.subject_id}_1`}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50
+                                     bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/30"
+                        >
+                          {unlocking === `${s.subject_id}_1` ? <><Loader2 className="w-3 h-3 animate-spin" />…</> : <><LockOpen className="w-3 h-3" />Unlock Sem I</>}
+                        </button>
+                      )}
+                      {s.sem2_submitted && (
+                        <button
+                          onClick={() => handleUnlock(s.subject_id, "2")}
+                          disabled={unlocking === `${s.subject_id}_2`}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50
+                                     bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/30"
+                        >
+                          {unlocking === `${s.subject_id}_2` ? <><Loader2 className="w-3 h-3 animate-spin" />…</> : <><LockOpen className="w-3 h-3" />Unlock Sem II</>}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -823,8 +1324,8 @@ function SubjectMarkMatrix({
   function markCell(val: number | null, type: "ca" | "fin" | "tot") {
     if (val === null) return <span className="text-[10px]" style={{ color: "var(--card-muted)" }}>—</span>;
     const cls = type === "tot"
-      ? (val >= 80 ? "text-emerald-400" : val >= 65 ? "text-blue-400" : val >= 50 ? "text-amber-400" : "text-red-400")
-      : "text-slate-300";
+      ? (val >= 80 ? "text-emerald-600 dark:text-emerald-400" : val >= 65 ? "text-blue-600 dark:text-blue-400" : val >= 50 ? "text-amber-600 dark:text-amber-400" : "text-red-600 dark:text-red-400")
+      : "";
     return <span className={`text-xs font-bold tabular-nums ${cls}`}>{val.toFixed(1)}</span>;
   }
 
@@ -953,9 +1454,10 @@ function SubjectMarkMatrix({
 
 type RosterTab = "aggregated" | "matrix";
 
-function RosterAggregator({ classId, locked, onStatusChange }: {
+function RosterAggregator({ classId, locked, semester, onStatusChange }: {
   classId:         number;
   locked:          boolean;
+  semester:        "1" | "2";
   onStatusChange?: (ranksComputed: boolean, published: boolean, publishedAt: string | null) => void;
 }) {
   const [data,    setData]    = useState<RosterGradesPayload | null>(null);
@@ -969,7 +1471,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
 
   const load = useCallback(() => {
     setLoading(true); setError(null);
-    fetch(`/api/teacher/homeroom/roster-grades?class_id=${classId}`)
+    fetch(`/api/teacher/homeroom/roster-grades?class_id=${classId}&semester=${semester}`)
       .then(async res => {
         if (!res.ok) { const d = await res.json().catch(() => ({})) as { error?: string }; throw new Error(d.error ?? "Failed to load roster."); }
         return res.json() as Promise<RosterGradesPayload>;
@@ -977,7 +1479,7 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
       .then(d => { setData(d); cbRef.current?.(d.ranks_computed, d.published, d.published_at ?? null); })
       .catch(e => setError((e as Error).message))
       .finally(() => setLoading(false));
-  }, [classId]);
+  }, [classId, semester]);
 
   useEffect(() => { load(); }, [load]);
   // Re-fetch on lock change
@@ -1041,20 +1543,20 @@ function RosterAggregator({ classId, locked, onStatusChange }: {
 
       {/* ── Phase 4: Pending subjects warning ──────────────────────────────── */}
       {!loading && !error && pendingSubjects.length > 0 && (
-        <div className="px-5 py-4 flex items-start gap-3 bg-amber-950/30 border-b"
+        <div className="px-5 py-4 flex items-start gap-3 bg-amber-50 dark:bg-amber-950/30 border-b"
              style={{ borderColor: "rgba(217,119,6,0.35)" }}>
-          <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+          <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-semibold text-amber-300">
+            <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
               {pendingSubjects.length} subject{pendingSubjects.length !== 1 ? "s have" : " has"} not submitted marks yet
             </p>
-            <p className="text-xs mt-0.5 text-amber-400/80">
+            <p className="text-xs mt-0.5 text-amber-700 dark:text-amber-400/80">
               The following subjects still have pending marks — roster averages will exclude them until submitted.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {pendingSubjects.map((p: PendingSubject) => (
                 <div key={p.subject_id}
-                     className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full border bg-amber-950/40 text-amber-300 border-amber-700/60">
+                     className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full border bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700/60">
                   <BookOpen className="w-3 h-3 flex-shrink-0" />
                   <span className="font-semibold">{p.subject_name}</span>
                   <span className="opacity-70">({p.teacher_name})</span>
@@ -1429,10 +1931,10 @@ export default function HomeroomPage() {
   const [students,      setStudents]      = useState<Student[]>([]);
   const [loading,       setLoading]       = useState(true);
   const [error,         setError]         = useState<string | null>(null);
-  const [contactSearch, setContactSearch] = useState("");
 
   // Shared lift-state
   const [allSubmitted,  setAllSubmitted]  = useState(false);
+  const [lockSemester,  setLockSemester]  = useState<"1" | "2" | "yearly">("1");
   const [locked,        setLocked]        = useState(false);
   const [published,     setPublished]     = useState(false);
   const [publishedAt,   setPublishedAt]   = useState<string | null>(null);
@@ -1442,6 +1944,53 @@ export default function HomeroomPage() {
   const [classSummary,  setClassSummary]  = useState<ClassSummary | null>(null);
   // rankResults kept for future per-student detail panel; assigned but read via rosterKey refresh
   const [, setRankResults] = useState<ComputedResult[]>([]);
+
+  // Export state
+  const [exporting, setExporting] = useState(false);
+  const [rosterData, setRosterData] = useState<RosterGradesPayload | null>(null);
+
+  // Handle matrix export
+  async function handleExportMatrix() {
+    if (!homeroomClass || exporting) return;
+    
+    setExporting(true);
+    try {
+      // Fetch dynamic grading scales before export
+      let scales: { min_percent: number; letter: string }[] = [];
+      try {
+        const sr = await fetch("/api/admin/grading-scales");
+        if (sr.ok) scales = await sr.json();
+      } catch { /* use fallback */ }
+
+      if (lockSemester === "yearly") {
+        await exportAnnualMatrixMarkSheet(
+          homeroomClass.id,
+          homeroomClass.name ?? "Class",
+          homeroomClass.section ?? "",
+          scales
+        );
+      } else {
+        const res = await fetch(`/api/teacher/homeroom/roster-grades?class_id=${homeroomClass.id}&semester=${lockSemester}`);
+        if (!res.ok) { alert("Failed to fetch roster data for export"); return; }
+        
+        const data: RosterGradesPayload = await res.json();
+        if (data.students.length === 0) { alert("No students with grades found to export"); return; }
+        
+        exportMatrixMarkSheet(
+          data,
+          homeroomClass.name ?? "Class",
+          homeroomClass.section ?? "",
+          lockSemester,
+          scales
+        );
+      }
+    } catch (error) {
+      console.error("Export error:", error);
+      alert("Failed to export matrix mark sheet. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     fetch("/api/teacher/homeroom")
@@ -1458,7 +2007,7 @@ export default function HomeroomPage() {
 
   useEffect(() => {
     if (!homeroomClass) return;
-    fetch(`/api/teacher/homeroom/roster-grades?class_id=${homeroomClass.id}`)
+    fetch(`/api/teacher/homeroom/roster-grades?class_id=${homeroomClass.id}&semester=${lockSemester}`)
       .then(r => r.ok ? r.json() : null)
       .then(d => {
         if (d) {
@@ -1469,14 +2018,9 @@ export default function HomeroomPage() {
         }
       })
       .catch(() => {});
-  }, [homeroomClass]);
+  }, [homeroomClass, lockSemester]);
 
-  const filteredContacts = contactSearch.trim()
-    ? students.filter(s => {
-        const q = contactSearch.toLowerCase();
-        return s.name.toLowerCase().includes(q) || s.guardian_name.toLowerCase().includes(q) || s.guardian_phone_primary.includes(q);
-      })
-    : students;
+  // Shared lift-state continues below
 
   const classLabel = homeroomClass ? `${homeroomClass.name ?? ""} – Section ${homeroomClass.section ?? ""}` : "";
 
@@ -1531,6 +2075,22 @@ export default function HomeroomPage() {
             )}
           </div>
         </div>
+
+        {/* Export Matrix Button */}
+        {homeroomClass && (
+          <button
+            onClick={handleExportMatrix}
+            disabled={exporting}
+            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors shadow-sm"
+            title={lockSemester === "yearly" ? "Export Annual Matrix Mark Sheet (A4 Landscape Format)" : `Export Semester ${lockSemester} Matrix Mark Sheet (A4 Landscape Format)`}
+          >
+            {exporting ? (
+              <><Loader2 className="w-4 h-4 animate-spin" />Exporting…</>
+            ) : (
+              <><Download className="w-4 h-4" />Export Matrix Mark Sheet</>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Stats strip */}
@@ -1561,11 +2121,31 @@ export default function HomeroomPage() {
 
       {/* Step 1: Subject Tracker */}
       {homeroomClass && (
-        <SubjectTracker
-          classId={homeroomClass.id}
-          classLabel={classLabel}
-          onStatusChange={(allDone) => setAllSubmitted(allDone)}
-        />
+        <>
+          {/* Semester selector for locking */}
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--card-muted)" }}>
+              Lock for:
+            </span>
+            {(["1", "2", "yearly"] as const).map(s => (
+              <button key={s} onClick={() => { setLockSemester(s); setAllSubmitted(false); }}
+                className={`px-4 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
+                  lockSemester === s
+                    ? "bg-emerald-600 text-white border-emerald-600"
+                    : "border-gray-200 dark:border-white/10 hover:bg-[--hover-bg]"
+                }`}
+                style={lockSemester !== s ? { color: "var(--card-muted)" } : undefined}>
+                {s === "yearly" ? "Yearly" : `Sem ${s}`}
+              </button>
+            ))}
+          </div>
+          <SubjectTracker
+            classId={homeroomClass.id}
+            classLabel={classLabel}
+            semester={lockSemester === "yearly" ? "1" : lockSemester}
+            onStatusChange={(allDone) => setAllSubmitted(allDone)}
+          />
+        </>
       )}
 
       {/* Step 2a: Roster Aggregator (with Subject Mark Matrix tab) */}
@@ -1574,14 +2154,16 @@ export default function HomeroomPage() {
           key={rosterKey}
           classId={homeroomClass.id}
           locked={locked}
+          semester={lockSemester === "yearly" ? "1" : lockSemester}
           onStatusChange={(ranks, pub, pubAt) => { setRanksComputed(ranks); setPublished(pub); setPublishedAt(pubAt); }}
         />
       )}
 
-      {/* Step 2b: Finalize & Lock */}
-      {homeroomClass && (
+      {/* Step 2b: Finalize & Lock — only shown for Sem 1 / Sem 2 */}
+      {homeroomClass && lockSemester !== "yearly" && (
         <FinalizeLock
           classId={homeroomClass.id}
+          semester={lockSemester}
           allSubmitted={allSubmitted}
           initialLocked={locked}
           onLockChange={next => { setLocked(next); setRosterKey(k => k + 1); }}
@@ -1593,6 +2175,8 @@ export default function HomeroomPage() {
         <RankEngine
           classId={homeroomClass.id}
           locked={locked}
+          ranksComputed={ranksComputed}
+          semester={lockSemester}
           academicYear={
             (() => {
               const now   = new Date();
@@ -1617,41 +2201,12 @@ export default function HomeroomPage() {
 
       {/* Step 4: Publish Report Cards */}
       {homeroomClass && (
-        <PublishButton classId={homeroomClass.id} ranksComputed={ranksComputed} published={published} onPublished={() => setRosterKey(k => k + 1)} />
+        <PublishButton classId={homeroomClass.id} semester={lockSemester} locked={locked} ranksComputed={ranksComputed} published={published} onPublished={() => setRosterKey(k => k + 1)} />
       )}
 
       {/* Announce form */}
       <AnnounceForm className={classLabel} />
 
-      {/* Parent contact directory */}
-      <div className="dk-card p-0 overflow-hidden">
-        <div className="flex items-center gap-3 px-5 py-4" style={{ borderBottom: "1px solid var(--card-border)" }}>
-          <div className="flex items-center gap-2">
-            <Phone className="w-4 h-4 text-emerald-400" />
-            <h2 className="font-semibold text-sm" style={{ color: "var(--card-text)" }}>Parent Contact Directory</h2>
-          </div>
-          <div className="relative flex-1 max-w-sm ml-auto">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--card-muted)" }} />
-            <input className="input-field pl-9 text-sm" placeholder="Search by name, guardian, or phone…"
-                   value={contactSearch} onChange={e => setContactSearch(e.target.value)} />
-          </div>
-          {contactSearch && (
-            <button onClick={() => setContactSearch("")} className="text-xs hover:underline" style={{ color: "var(--card-muted)" }}>Clear</button>
-          )}
-          <span className="text-xs shrink-0" style={{ color: "var(--card-muted)" }}>{filteredContacts.length}/{students.length}</span>
-        </div>
-        <div className="p-4 space-y-2.5">
-          {filteredContacts.length === 0 ? (
-            <div className="text-center py-12" style={{ color: "var(--card-muted)" }}>
-              <p className="text-sm font-medium" style={{ color: "var(--card-text)" }}>
-                {contactSearch ? "No students match your search." : "No students in this class yet."}
-              </p>
-            </div>
-          ) : (
-            filteredContacts.map(s => <StudentCard key={s.user_id} s={s} />)
-          )}
-        </div>
-      </div>
     </div>
   );
 }

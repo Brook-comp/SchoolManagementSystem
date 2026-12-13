@@ -31,6 +31,7 @@ const adminNav: NavItem[] = [
 const teacherNav: NavItem[] = [
   { href: "/teacher",               label: "Dashboard",    icon: "🏠" },
   { href: "/teacher/marks",         label: "Mark Entry",   icon: "✏️" },
+  { href: "/teacher/materials",     label: "Materials",    icon: "📂" },
   { href: "/teacher/announcements", label: "Announcements",icon: "📢" },
 ];
 

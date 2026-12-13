@@ -9,6 +9,7 @@ import {
 import type { ReportCardPayload }
   from "@/app/api/teacher/homeroom/report-card/[studentId]/route";
 import { ReportCard } from "../ReportCardTemplate";
+import type { GradeScale } from "@/lib/gradingScale";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -27,9 +28,18 @@ export default function ReportCardPage() {
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState<string | null>(null);
   const [remarks, setRemarks] = useState("");
+  const [mode,    setMode]    = useState<"full" | "yearly">("full");
+  const [gradingScales, setGradingScales] = useState<GradeScale[]>([]);
   const printRef = useRef<HTMLDivElement>(null);
 
   const academicYear = currentAcademicYear();
+
+  useEffect(() => {
+    fetch("/api/admin/grading-scales")
+      .then(r => r.ok ? r.json() : [])
+      .then((d: GradeScale[]) => { if (Array.isArray(d)) setGradingScales(d); })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetch(`/api/teacher/homeroom/report-card/${studentId}?academic_year=${academicYear}`)
@@ -96,12 +106,24 @@ export default function ReportCardPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => window.print()}
-          className="no-print inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors shadow-sm"
-        >
-          <Printer className="w-4 h-4" /> Print / Save PDF
-        </button>
+        <div className="flex items-center gap-2">
+          {/* Mode toggle */}
+          <div className="no-print flex gap-1 rounded-xl border p-1" style={{ borderColor: "var(--card-border)", backgroundColor: "var(--hover-bg)" }}>
+            {(["full", "yearly"] as const).map(m => (
+              <button key={m} onClick={() => setMode(m)}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors ${mode === m ? "bg-indigo-600 text-white" : ""}`}
+                style={mode !== m ? { color: "var(--card-muted)" } : undefined}>
+                {m === "full" ? "Detailed" : "Cumulative"}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => window.print()}
+            className="no-print inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors shadow-sm"
+          >
+            <Printer className="w-4 h-4" /> Print / Save PDF
+          </button>
+        </div>
       </div>
 
       {/* ── Remarks input (screen-only) ───────────────────────────────────── */}
@@ -131,6 +153,8 @@ export default function ReportCardPage() {
           remarks={remarks}
           onRemarksChange={setRemarks}
           editable={false}
+          mode={mode}
+          gradingScales={gradingScales}
         />
       </div>
 

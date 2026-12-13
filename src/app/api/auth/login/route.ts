@@ -3,6 +3,11 @@ import { query } from "@/lib/db";
 import { comparePassword, signToken, cookieSecure } from "@/lib/auth";
 import { User } from "@/lib/types";
 
+interface SchoolSettings {
+  isSuspended: number;
+  licenseExpiryDate: string | null;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const { username, password } = await req.json();
@@ -41,6 +46,25 @@ export async function POST(req: NextRequest) {
       name: user.name,
     });
 
+    // Check system suspension for non-super_admin users
+    let isSuspended = false;
+    if (user.role !== "super_admin") {
+      try {
+        const settings = await query<SchoolSettings[]>(
+          "SELECT isSuspended, licenseExpiryDate FROM school_settings LIMIT 1"
+        );
+        if (settings.length) {
+          const s = settings[0];
+          const expired =
+            s.licenseExpiryDate != null &&
+            new Date(s.licenseExpiryDate) < new Date();
+          isSuspended = s.isSuspended === 1 || expired;
+        }
+      } catch {
+        // school_settings table may not exist yet — silently continue
+      }
+    }
+
     const response = NextResponse.json({
       user: {
         id: user.id,
@@ -49,13 +73,23 @@ export async function POST(req: NextRequest) {
         role: user.role,
       },
     });
-    response.cookies.set("auth_token", token, {
+
+    const cookieOpts = {
       httpOnly: true,
       secure: cookieSecure,
-      sameSite: "lax",
+      sameSite: "lax" as const,
       maxAge: 60 * 60 * 24 * 7,
       path: "/",
+    };
+
+    response.cookies.set("auth_token", token, cookieOpts);
+
+    // Set suspension flag as a non-httpOnly cookie so middleware can read it
+    response.cookies.set("sys_suspended", isSuspended ? "1" : "0", {
+      ...cookieOpts,
+      httpOnly: false,
     });
+
     return response;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

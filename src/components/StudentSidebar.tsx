@@ -40,14 +40,14 @@ interface SchoolInfo {
 }
 
 const ACCENT = {
-  activePill:  "bg-blue-500/15 dark:bg-blue-500/20",
-  activeText:  "text-blue-600 dark:text-blue-400",
-  activeIcon:  "bg-blue-500/15 dark:bg-blue-500/25",
-  activeBar:   "bg-blue-500 dark:bg-blue-400",
-  activeIconC: "text-blue-600 dark:text-blue-400",
-  avatarRing:  "border-blue-400/40 dark:border-blue-500/40",
-  avatarBg:    "bg-blue-50   dark:bg-blue-500/20",
-  avatarText:  "text-blue-600 dark:text-blue-400",
+  activePill:  "bg-emerald-500/15 dark:bg-emerald-500/20",
+  activeText:  "text-emerald-600 dark:text-emerald-400",
+  activeIcon:  "bg-emerald-500/15 dark:bg-emerald-500/25",
+  activeBar:   "bg-emerald-500 dark:bg-emerald-400",
+  activeIconC: "text-emerald-600 dark:text-emerald-400",
+  avatarRing:  "border-emerald-400/40 dark:border-emerald-500/40",
+  avatarBg:    "bg-emerald-50   dark:bg-emerald-500/20",
+  avatarText:  "text-emerald-600 dark:text-emerald-400",
 };
 
 export default function StudentSidebar({ userName, avatarUrl }: StudentSidebarProps) {
@@ -82,7 +82,7 @@ export default function StudentSidebar({ userName, avatarUrl }: StudentSidebarPr
       {/* Brand */}
       <div className="px-5 py-6 shrink-0" style={{borderBottom: "1px solid var(--sidebar-border)"}}>
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center shadow-lg flex-shrink-0 overflow-hidden">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-lg flex-shrink-0 overflow-hidden">
             {schoolInfo.logoUrl ? (
               <Image
                 src={schoolInfo.logoUrl}
@@ -100,7 +100,7 @@ export default function StudentSidebar({ userName, avatarUrl }: StudentSidebarPr
             <p className="text-[15px] font-bold leading-tight" style={{color: "var(--sidebar-text)"}}>
               {schoolInfo.schoolName}
             </p>
-            <span className="inline-block mt-0.5 text-[10px] font-semibold bg-blue-500/15 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-400/30 px-2 py-0.5 rounded-full uppercase tracking-wide">
+            <span className="inline-block mt-0.5 text-[10px] font-semibold bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-400/30 px-2 py-0.5 rounded-full uppercase tracking-wide">
               Student
             </span>
           </div>

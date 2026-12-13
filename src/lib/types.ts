@@ -2,7 +2,7 @@ export interface User {
   id: number;
   name: string;
   username: string;
-  role: "admin" | "teacher" | "student";
+  role: "admin" | "teacher" | "student" | "super_admin";
   created_at?: string;
 }
 

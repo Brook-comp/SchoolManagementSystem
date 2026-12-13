@@ -8,13 +8,14 @@ interface Props {
   children:   React.ReactNode;
   userName:   string;
   avatarUrl?: string | null;
+  role?:      "admin" | "super_admin";
 }
 
-export default function AdminPortalLayout({ children, userName, avatarUrl }: Props) {
+export default function AdminPortalLayout({ children, userName, avatarUrl, role }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="flex h-screen overflow-hidden portal-bg">
+    <div className="h-screen overflow-hidden portal-bg">
 
       {/* Mobile overlay */}
       {sidebarOpen && (
@@ -24,25 +25,23 @@ export default function AdminPortalLayout({ children, userName, avatarUrl }: Pro
         />
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar - Absolutely Fixed */}
       <div
-        className={`fixed lg:static inset-y-0 left-0 z-50 flex-shrink-0 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <AdminSidebar userName={userName} avatarUrl={avatarUrl} />
+        <AdminSidebar userName={userName} avatarUrl={avatarUrl} role={role} />
       </div>
 
-      {/* Main area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      {/* Main content area - With left margin to accommodate fixed sidebar */}
+      <div className="h-full lg:ml-64 flex flex-col overflow-hidden">
         <AdminHeader
           onMenuToggle={() => setSidebarOpen(!sidebarOpen)}
           userName={userName}
         />
         <main className="flex-1 overflow-y-auto">
-          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-7">
-            {children}
-          </div>
+          {children}
         </main>
       </div>
     </div>

@@ -5,7 +5,10 @@ import { FolderOpen, Search, Download } from "lucide-react";
 interface Material {
   id: number;
   title: string;
+  description: string | null;
   file_path: string;
+  file_size: number | null;
+  file_type: string | null;
   uploaded_at: string;
   class_name: string;
   section: string;
@@ -19,7 +22,10 @@ const FILE_ICONS: Record<string, string> = {
   pdf:  "📕",
   doc:  "📘", docx: "📘",
   xls:  "📗", xlsx: "📗",
-  png:  "🖼️", jpg:  "🖼️", jpeg: "🖼️", webp: "🖼️",
+  ppt:  "📙", pptx: "📙",
+  png:  "🖼️", jpg:  "🖼️", jpeg: "🖼️", webp: "🖼️", gif: "🖼️", svg: "🖼️",
+  txt:  "📝", csv: "📊",
+  zip:  "📦", rar: "📦",
 };
 
 function fileExt(p: string): string {
@@ -27,6 +33,13 @@ function fileExt(p: string): string {
 }
 function fileIcon(p: string): string {
   return FILE_ICONS[fileExt(p)] ?? "📄";
+}
+
+function formatFileSize(bytes: number | null): string {
+  if (!bytes) return "";
+  const mb = bytes / 1024 / 1024;
+  if (mb < 1) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${mb.toFixed(2)} MB`;
 }
 
 // ─── Skeleton row ─────────────────────────────────────────────────────────────
@@ -204,103 +217,50 @@ export default function StudentMaterialsPage() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[560px]">
-              <thead style={{ borderBottom: "1px solid var(--card-border)" }}>
-                <tr style={{ background: "var(--hover-bg)" }}>
-                  {["File", "Class", "Uploaded by", "Date", "Download"].map(h => (
-                    <th
-                      key={h}
-                      className="text-left py-3 px-5 text-xs font-semibold uppercase tracking-wide whitespace-nowrap"
-                      style={{ color: "var(--card-muted)" }}
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-
-              <tbody className="dk-divide">
-                {filtered.map(m => (
-                  <tr key={m.id} className="dk-hover transition-colors">
-
-                    {/* File */}
-                    <td className="py-3.5 px-5">
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-xl shrink-0">{fileIcon(m.file_path)}</span>
-                        <span className="font-medium" style={{ color: "var(--card-text)" }}>
-                          {m.title}
+          <div className="divide-y" style={{ borderColor: "var(--card-border)" }}>
+            {filtered.map(m => (
+              <div key={m.id} className="p-5 hover:bg-[var(--hover-bg)] transition-colors">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
+                    <span className="text-2xl shrink-0 mt-0.5">{fileIcon(m.file_path)}</span>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="font-semibold text-base mb-1" style={{ color: "var(--card-text)" }}>
+                        {m.title}
+                      </h3>
+                      {m.description && (
+                        <p className="text-sm mb-2" style={{ color: "var(--card-muted)" }}>
+                          {m.description}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--card-muted)" }}>
+                        <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium">
+                          {m.class_name} - Section {m.section}
                         </span>
+                        <span>•</span>
+                        <span>By {m.uploader_name}</span>
+                        {m.file_size && (
+                          <>
+                            <span>•</span>
+                            <span>{formatFileSize(m.file_size)}</span>
+                          </>
+                        )}
+                        <span>•</span>
+                        <span>{new Date(m.uploaded_at).toLocaleDateString()}</span>
                       </div>
-                    </td>
-
-                    {/* Class */}
-                    <td className="py-3.5 px-5">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className="text-xs font-semibold px-2 py-0.5 rounded"
-                          style={{
-                            background: "rgba(99,102,241,0.12)",
-                            color:      "#a5b4fc",
-                            border:     "1px solid rgba(99,102,241,0.25)",
-                          }}
-                        >
-                          {m.class_name}
-                        </span>
-                        <span
-                          className="text-xs font-semibold px-2 py-0.5 rounded"
-                          style={{
-                            background: "rgba(16,185,129,0.10)",
-                            color:      "#34d399",
-                            border:     "1px solid rgba(16,185,129,0.20)",
-                          }}
-                        >
-                          Sec {m.section}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* Uploader */}
-                    <td className="py-3.5 px-5">
-                      <UploaderBadge name={m.uploader_name} role={m.uploader_role} />
-                    </td>
-
-                    {/* Date */}
-                    <td className="py-3.5 px-5 whitespace-nowrap" style={{ color: "var(--card-muted)" }}>
-                      {new Date(m.uploaded_at).toLocaleDateString("en-US", {
-                        month: "short", day: "numeric", year: "numeric",
-                      })}
-                    </td>
-
-                    {/* Download */}
-                    <td className="py-3.5 px-5">
-                      <a
-                        href={m.file_path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
-                        style={{
-                          background:  "rgba(16,185,129,0.10)",
-                          color:       "#34d399",
-                          border:      "1px solid rgba(16,185,129,0.25)",
-                        }}
-                        onMouseEnter={e => {
-                          (e.currentTarget as HTMLAnchorElement).style.background = "rgba(16,185,129,0.20)";
-                          (e.currentTarget as HTMLAnchorElement).style.color      = "#6ee7b7";
-                        }}
-                        onMouseLeave={e => {
-                          (e.currentTarget as HTMLAnchorElement).style.background = "rgba(16,185,129,0.10)";
-                          (e.currentTarget as HTMLAnchorElement).style.color      = "#34d399";
-                        }}
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Download
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  </div>
+                  <a
+                    href={m.file_path}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-medium flex-shrink-0"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download
+                  </a>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 

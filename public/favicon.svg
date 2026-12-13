@@ -1,20 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <!-- Black background -->
-  <rect width="64" height="64" fill="#000000"/>
+  <!-- White background -->
+  <rect width="64" height="64" fill="#ffffff"/>
 
-  <!-- Mortarboard flat top (diamond / rhombus shape) -->
-  <polygon points="32,10 58,26 32,36 6,26" fill="#1a7a4a"/>
+  <!-- Mortarboard flat top (diamond) -->
+  <polygon points="32,8 60,26 32,38 4,26" fill="#1a7a4a"/>
 
-  <!-- Cap body (rounded bucket below the board) -->
-  <path d="M19 30 Q19 50 32 53 Q45 50 45 30" fill="#1a7a4a"/>
+  <!-- Cap body -->
+  <path d="M16,30 L16,46 Q32,55 48,46 L48,30 L32,38 Z" fill="#1a7a4a"/>
 
-  <!-- Dark gap between board and body to give depth -->
-  <polygon points="32,36 6,26 19,30 32,33 45,30 58,26" fill="#000000" opacity="0.55"/>
+  <!-- White V-gap between board and body -->
+  <polygon points="32,38 4,26 16,30 32,35 48,30 60,26" fill="#ffffff"/>
 
   <!-- Tassel string -->
-  <line x1="52" y1="26" x2="52" y2="40" stroke="#f5a800" stroke-width="2.5" stroke-linecap="round"/>
-  <!-- Tassel knot -->
-  <circle cx="52" cy="27" r="2.8" fill="#f5a800"/>
-  <!-- Tassel fringe -->
-  <rect x="48.5" y="40" width="7" height="10" rx="3.5" fill="#f5a800"/>
+  <line x1="53" y1="26" x2="53" y2="37" stroke="#c89a1a" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Tassel knot (hourglass shape) -->
+  <ellipse cx="53" cy="34" rx="2.5" ry="1.8" fill="#d4a820"/>
+  <ellipse cx="53" cy="37" rx="2" ry="1.5" fill="#d4a820"/>
+  <!-- Tassel body -->
+  <rect x="49.5" y="38" width="7" height="9" rx="3.2" fill="#d4a820"/>
 </svg>

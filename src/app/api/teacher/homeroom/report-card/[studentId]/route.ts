@@ -236,13 +236,13 @@ export async function GET(
     };
   });
 
-  // ── 6. 3-tier summary from student_semester_summaries ─────────────────────
+  // ── 6. 3-tier summary from student_summaries ─────────────────────
   const summaryRows = await query<SummaryRow[]>(`
     SELECT
       sem1_total, sem1_avg, sem1_rank, COALESCE(sem1_subject_count, 0) AS sem1_subject_count,
       sem2_total, sem2_avg, sem2_rank, COALESCE(sem2_subject_count, 0) AS sem2_subject_count,
       yearly_avg, yearly_rank
-    FROM   student_semester_summaries
+    FROM   student_summaries
     WHERE  student_id    = ?
       AND  class_id      = ?
       AND  academic_year = ?

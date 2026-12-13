@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { loadGradingScales, resolveGrade } from "@/lib/gradingScale";
 
 // ─── Shape types ─────────────────────────────────────────────────────────────
 
@@ -43,13 +44,18 @@ interface SectionComparisonRow {
 
 /** Raw DB row: avg of the two stored components */
 interface AssessmentRaw {
-  avgTestMark: number | null;   // avg(test_mark) — CA composite  (quiz+assign+mid, max 50)
-  avgExamMark: number | null;   // avg(exam_mark) — final         (max 50)
+  avgQuizMark:       number | null;   // avg(quiz_mark)       — if column exists
+  avgAssignmentMark: number | null;   // avg(assignment_mark) — if column exists
+  avgMidMark:        number | null;   // avg(mid_mark)        — if column exists
+  avgTestMark:       number | null;   // avg(test_mark) — CA composite fallback
+  avgExamMark:       number | null;   // avg(exam_mark) — final (max 50)
 }
 
 interface GradeDistributionRow {
   grade: "A" | "B" | "C" | "D" | "F";
   count: number;
+  male:  number;
+  female: number;
 }
 
 // ─── GET /api/teacher/analytics ──────────────────────────────────────────────
@@ -60,6 +66,11 @@ export async function GET(req: NextRequest) {
   const teacherId  = searchParams.get("teacherId");
   const subjectId  = searchParams.get("subjectId");
   const sectionId  = searchParams.get("sectionId");
+  // semester: "1" | "2" | "yearly" (default = "yearly" = all rows)
+  const semesterParam = searchParams.get("semester") ?? "yearly";
+  // homeroomMode=1: stats are scoped to students enrolled in the section (student_profiles.class_id)
+  // rather than the broader teacher_assignments scope.
+  const homeroomMode = searchParams.get("homeroomMode") === "1";
 
   // ── 1. Validate required param ────────────────────────────────────────────
   if (!teacherId) {
@@ -125,79 +136,149 @@ export async function GET(req: NextRequest) {
     summaryParams.push(sectionId);
   }
 
+  // Semester filter — applied to every grade query
+  if (semesterParam === "1" || semesterParam === "2") {
+    scopeFilter += " AND g.semester = ?";
+    summaryParams.push(semesterParam);
+  }
+
   // ── 4. Fetch aggregate summary ────────────────────────────────────────────
   //
+  //  In homeroom mode with a sectionId, scope stats to students ENROLLED in
+  //  that class (student_profiles.class_id = sectionId) instead of relying
+  //  on teacher_assignments — this ensures the homeroom teacher sees stats
+  //  for ALL students in their section, not just those in their own subjects.
+  //
+  //  In standard mode, scope through teacher_assignments (existing behaviour).
+  //
   //  · overallAverage  – mean of g.average across qualifying rows, 1 d.p.
-  //  · passRate        – % of distinct students whose average is >= 50
-  //                      (using sub-select so each student counts once
-  //                       when multiple semesters exist)
-  //  · atRiskCount     – count of distinct students whose average is < 50
+  //  · passRate        – % of distinct students whose average is >= threshold
+  //  · atRiskCount     – count of distinct students whose average is < threshold
   //  · totalStudents   – count of distinct students in scope
   //
   //  NULLIF prevents divide-by-zero; IFNULL coerces NULL → 0.
 
-  const [summary] = await query<SummaryRow[]>(
-    `SELECT
-       IFNULL(ROUND(AVG(g.average), 1), 0)                              AS overallAverage,
-       IFNULL(
-         ROUND(
-           SUM(CASE WHEN g.average >= ? THEN 1 ELSE 0 END)
-           / NULLIF(COUNT(DISTINCT g.student_id), 0) * 100
-         , 1),
-         0
-       )                                                                  AS passRate,
-       SUM(CASE WHEN g.average < ? THEN 1 ELSE 0 END)                   AS atRiskCount,
-       COUNT(DISTINCT g.student_id)                                      AS totalStudents
-     FROM grades g
-     INNER JOIN teacher_assignments ta
-       ON ta.class_id   = g.class_id
-      AND ta.subject_id = g.subject_id
-      AND ta.teacher_id = ?
-     WHERE g.total > 0
-     ${scopeFilter}`,
-    [threshold, threshold, ...summaryParams]
-  );
-
-  // ── 5. Gender breakdown stats (dynamic threshold) ────────────────────────
-  //
-  //  Joins grades → teacher_assignments (same security guard as summary) →
-  //  student_profiles to reach gender.
-  //
-  //  student_profiles.user_id = grades.student_id (confirmed from schema).
-  //  Scope filters (subjectId / sectionId) apply here too so the breakdown
-  //  stays consistent with the summary numbers shown above it.
-  //
-  //  Each CASE expression uses the same bound `threshold` parameter so
-  //  the server cannot be tricked into serving stale hardcoded values.
-
-  const [genderRaw] = await query<GenderStatsRow[]>(
-    `SELECT
-       COUNT(DISTINCT CASE WHEN sp.gender = 'male'   THEN g.student_id END)                   AS totalMale,
-       COUNT(DISTINCT CASE WHEN sp.gender = 'female' THEN g.student_id END)                   AS totalFemale,
-       COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average >= ? THEN g.student_id END) AS malePassing,
-       COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average >= ? THEN g.student_id END) AS femalePassing,
-       COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average <  ? THEN g.student_id END) AS maleAtRisk,
-       COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average <  ? THEN g.student_id END) AS femaleAtRisk
-     FROM grades g
-     INNER JOIN teacher_assignments ta
-       ON ta.class_id   = g.class_id
-      AND ta.subject_id = g.subject_id
-      AND ta.teacher_id = ?
-     INNER JOIN student_profiles sp
-       ON sp.user_id = g.student_id
-     WHERE g.total > 0
-     ${scopeFilter}`,
-    [threshold, threshold, threshold, threshold, ...summaryParams]
-  );
-
-  const genderStats = {
-    totalMale:     Number(genderRaw?.totalMale     ?? 0),
-    totalFemale:   Number(genderRaw?.totalFemale   ?? 0),
-    malePassing:   Number(genderRaw?.malePassing   ?? 0),
-    femalePassing: Number(genderRaw?.femalePassing ?? 0),
-    maleAtRisk:    Number(genderRaw?.maleAtRisk    ?? 0),
-    femaleAtRisk:  Number(genderRaw?.femaleAtRisk  ?? 0),
+  let summary: SummaryRow;
+  let genderStats: {
+    totalMale: number; totalFemale: number;
+    malePassing: number; femalePassing: number;
+    maleAtRisk: number; femaleAtRisk: number;
   };
+
+  if (homeroomMode && sectionId) {
+    // ── Homeroom mode: join via student_profiles.class_id ─────────────────
+    // Homeroom teacher can optionally filter by subject or view all subjects
+    const homeroomSemFilter = (semesterParam === "1" || semesterParam === "2")
+      ? " AND g.semester = ?"
+      : "";
+    const homeroomSubFilter = subjectId ? " AND g.subject_id = ?" : "";
+    const homeroomParams: (string | number)[] = [threshold, threshold, sectionId];
+    if (subjectId) homeroomParams.push(subjectId);
+    if (semesterParam === "1" || semesterParam === "2") homeroomParams.push(semesterParam);
+
+    const [summaryRow] = await query<SummaryRow[]>(
+      `SELECT
+         IFNULL(ROUND(AVG(g.average), 1), 0) AS overallAverage,
+         IFNULL(
+           ROUND(
+             COUNT(DISTINCT CASE WHEN g.average >= ? THEN g.student_id END)
+             / NULLIF(COUNT(DISTINCT g.student_id), 0) * 100
+           , 1),
+           0
+         )                                   AS passRate,
+         SUM(CASE WHEN g.average < ? THEN 1 ELSE 0 END) AS atRiskCount,
+         COUNT(DISTINCT g.student_id)        AS totalStudents
+       FROM grades g
+       INNER JOIN student_profiles sp ON sp.user_id = g.student_id
+       WHERE g.total > 0
+         AND sp.class_id = ?
+         ${homeroomSubFilter}
+         ${homeroomSemFilter}`,
+      homeroomParams
+    );
+    summary = summaryRow;
+
+    const genderParams: (string | number)[] = [threshold, threshold, threshold, threshold, sectionId];
+    if (subjectId) genderParams.push(subjectId);
+    if (semesterParam === "1" || semesterParam === "2") genderParams.push(semesterParam);
+
+    const [genderRaw] = await query<GenderStatsRow[]>(
+      `SELECT
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   THEN g.student_id END)                    AS totalMale,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' THEN g.student_id END)                    AS totalFemale,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average >= ? THEN g.student_id END) AS malePassing,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average >= ? THEN g.student_id END) AS femalePassing,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average <  ? THEN g.student_id END) AS maleAtRisk,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average <  ? THEN g.student_id END) AS femaleAtRisk
+       FROM grades g
+       INNER JOIN student_profiles sp ON sp.user_id = g.student_id
+       WHERE g.total > 0
+         AND sp.class_id = ?
+         ${homeroomSubFilter}
+         ${homeroomSemFilter}`,
+      genderParams
+    );
+    genderStats = {
+      totalMale:     Number(genderRaw?.totalMale     ?? 0),
+      totalFemale:   Number(genderRaw?.totalFemale   ?? 0),
+      malePassing:   Number(genderRaw?.malePassing   ?? 0),
+      femalePassing: Number(genderRaw?.femalePassing ?? 0),
+      maleAtRisk:    Number(genderRaw?.maleAtRisk    ?? 0),
+      femaleAtRisk:  Number(genderRaw?.femaleAtRisk  ?? 0),
+    };
+  } else {
+    // ── Standard mode: scope through teacher_assignments ──────────────────
+    const [summaryRow] = await query<SummaryRow[]>(
+      `SELECT
+         IFNULL(ROUND(AVG(g.average), 1), 0)                              AS overallAverage,
+         IFNULL(
+           ROUND(
+             COUNT(DISTINCT CASE WHEN g.average >= ? THEN g.student_id END)
+             / NULLIF(COUNT(DISTINCT g.student_id), 0) * 100
+           , 1),
+           0
+         )                                                                  AS passRate,
+         SUM(CASE WHEN g.average < ? THEN 1 ELSE 0 END)                   AS atRiskCount,
+         COUNT(DISTINCT g.student_id)                                      AS totalStudents
+       FROM grades g
+       INNER JOIN teacher_assignments ta
+         ON ta.class_id   = g.class_id
+        AND ta.subject_id = g.subject_id
+        AND ta.teacher_id = ?
+       WHERE g.total > 0
+       ${scopeFilter}`,
+      [threshold, threshold, ...summaryParams]
+    );
+    summary = summaryRow;
+
+    const [genderRaw] = await query<GenderStatsRow[]>(
+      `SELECT
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   THEN g.student_id END)                   AS totalMale,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' THEN g.student_id END)                   AS totalFemale,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average >= ? THEN g.student_id END) AS malePassing,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average >= ? THEN g.student_id END) AS femalePassing,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'male'   AND g.average <  ? THEN g.student_id END) AS maleAtRisk,
+         COUNT(DISTINCT CASE WHEN sp.gender = 'female' AND g.average <  ? THEN g.student_id END) AS femaleAtRisk
+       FROM grades g
+       INNER JOIN teacher_assignments ta
+         ON ta.class_id   = g.class_id
+        AND ta.subject_id = g.subject_id
+        AND ta.teacher_id = ?
+       INNER JOIN student_profiles sp
+         ON sp.user_id = g.student_id
+       WHERE g.total > 0
+       ${scopeFilter}`,
+      [threshold, threshold, threshold, threshold, ...summaryParams]
+    );
+    genderStats = {
+      totalMale:     Number(genderRaw?.totalMale     ?? 0),
+      totalFemale:   Number(genderRaw?.totalFemale   ?? 0),
+      malePassing:   Number(genderRaw?.malePassing   ?? 0),
+      femalePassing: Number(genderRaw?.femalePassing ?? 0),
+      maleAtRisk:    Number(genderRaw?.maleAtRisk    ?? 0),
+      femaleAtRisk:  Number(genderRaw?.femaleAtRisk  ?? 0),
+    };
+  }
 
   // ── 6. Chart: Subject Comparison ─────────────────────────────────────────
   //  Average of g.total grouped by each subject this teacher teaches.
@@ -241,95 +322,169 @@ export async function GET(req: NextRequest) {
 
   // ── 7. Chart: Assessment Breakdown ───────────────────────────────────────
   //
-  //  The grades table stores CA components rolled up:
-  //    test_mark = quiz (max 10) + assignment (max 20) + mid (max 20)  → max 50
-  //    exam_mark = final                                                → max 50
-  //
-  //  We can't reverse individual components from test_mark alone, so we
-  //  scale each component's contribution proportionally by its weight:
-  //    quiz        weight  10 / 50  of avg(test_mark)
-  //    assignment  weight  20 / 50  of avg(test_mark)
-  //    mid-exam    weight  20 / 50  of avg(test_mark)
-  //    final exam           avg(exam_mark)  (already isolated)
-  //
-  //  All values are normalised to their own max (percentage of max):
-  //    quiz       → out of 10   (× 10/50)
-  //    assignment → out of 20   (× 20/50)
-  //    mid        → out of 20   (× 20/50)
-  //    final      → out of 50   (direct)
+  //  Read individual component columns (quiz_mark, assignment_mark, mid_mark)
+  //  when they exist in the schema; otherwise fall back to proportional
+  //  splitting of test_mark (CA composite, max 50).
+
+  // Detect if the migrated columns exist
+  interface ColRow { COLUMN_NAME: string }
+  const colCheckRows = await query<ColRow[]>(
+    `SELECT COLUMN_NAME
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME   = 'grades'
+       AND COLUMN_NAME  IN ('quiz_mark', 'assignment_mark', 'mid_mark')`
+  );
+  const gradeCols = new Set(colCheckRows.map(r => r.COLUMN_NAME));
+  const hasComponents = gradeCols.has("quiz_mark") && gradeCols.has("assignment_mark") && gradeCols.has("mid_mark");
 
   const [assessmentRaw] = await query<AssessmentRaw[]>(
-    `SELECT
-       IFNULL(ROUND(AVG(g.test_mark), 2), 0) AS avgTestMark,
-       IFNULL(ROUND(AVG(g.exam_mark), 2), 0) AS avgExamMark
-     FROM grades g
-     INNER JOIN teacher_assignments ta
-       ON ta.class_id   = g.class_id
-      AND ta.subject_id = g.subject_id
-      AND ta.teacher_id = ?
-     WHERE g.total > 0
-     ${scopeFilter}`,
+    hasComponents
+      ? `SELECT
+           IFNULL(ROUND(AVG(CASE WHEN g.quiz_mark       > 0 THEN g.quiz_mark       END), 2), 0) AS avgQuizMark,
+           IFNULL(ROUND(AVG(CASE WHEN g.assignment_mark > 0 THEN g.assignment_mark END), 2), 0) AS avgAssignmentMark,
+           IFNULL(ROUND(AVG(CASE WHEN g.mid_mark        > 0 THEN g.mid_mark        END), 2), 0) AS avgMidMark,
+           0                                                                                      AS avgTestMark,
+           IFNULL(ROUND(AVG(CASE WHEN g.exam_mark       > 0 THEN g.exam_mark       END), 2), 0) AS avgExamMark
+         FROM grades g
+         INNER JOIN teacher_assignments ta
+           ON ta.class_id   = g.class_id
+          AND ta.subject_id = g.subject_id
+          AND ta.teacher_id = ?
+         WHERE g.total > 0
+         ${scopeFilter}`
+      : `SELECT
+           0 AS avgQuizMark, 0 AS avgAssignmentMark, 0 AS avgMidMark,
+           IFNULL(ROUND(AVG(CASE WHEN g.test_mark > 0 THEN g.test_mark END), 2), 0) AS avgTestMark,
+           IFNULL(ROUND(AVG(CASE WHEN g.exam_mark > 0 THEN g.exam_mark END), 2), 0) AS avgExamMark
+         FROM grades g
+         INNER JOIN teacher_assignments ta
+           ON ta.class_id   = g.class_id
+          AND ta.subject_id = g.subject_id
+          AND ta.teacher_id = ?
+         WHERE g.total > 0
+         ${scopeFilter}`,
     summaryParams
   );
 
   const avgCA    = Number(assessmentRaw?.avgTestMark ?? 0);
   const avgFinal = Number(assessmentRaw?.avgExamMark ?? 0);
 
-  const assessmentBreakdown = [
-    { type: "Quiz",        score: Math.round((avgCA * (10 / 50)) * 10) / 10 },
-    { type: "Assignment",  score: Math.round((avgCA * (20 / 50)) * 10) / 10 },
-    { type: "Mid-Exam",    score: Math.round((avgCA * (20 / 50)) * 10) / 10 },
-    { type: "Final Exam",  score: Math.round(avgFinal * 10) / 10            },
-  ];
+  const assessmentBreakdown = hasComponents
+    ? [
+        { type: "Quiz",       score: Math.round(Number(assessmentRaw?.avgQuizMark       ?? 0) * 10) / 10 },
+        { type: "Assignment", score: Math.round(Number(assessmentRaw?.avgAssignmentMark ?? 0) * 10) / 10 },
+        { type: "Mid-Exam",   score: Math.round(Number(assessmentRaw?.avgMidMark        ?? 0) * 10) / 10 },
+        { type: "Final Exam", score: Math.round(avgFinal * 10) / 10 },
+      ]
+    : [
+        { type: "Quiz",       score: Math.round((avgCA * (10 / 50)) * 10) / 10 },
+        { type: "Assignment", score: Math.round((avgCA * (20 / 50)) * 10) / 10 },
+        { type: "Mid-Exam",   score: Math.round((avgCA * (20 / 50)) * 10) / 10 },
+        { type: "Final Exam", score: Math.round(avgFinal * 10) / 10            },
+      ];
 
-  // ── 8. Chart: Grade Distribution (Ethiopian Standard) ────────────────────
-  //  Brackets based on g.total (out of 100):
-  //    A ≥ 90 | B 80-89 | C 70-79 | D 50-69 | F < 50
+  // ── 8. Chart: Grade Distribution — one count per DISTINCT STUDENT ────────
   //
-  //  We count each student once per grade-row in scope (not distinct per
-  //  student, so a student appearing in multiple semesters is counted per
-  //  semester — consistent with summary's row-level semantics).
+  //  In homeroom mode scope to enrolled students (student_profiles.class_id).
+  //  In standard mode scope via teacher_assignments (existing behaviour).
+  //
+  //  The root cause of inflated totals: when a student has grades in multiple
+  //  subjects (or both semesters when scope = "yearly"), the old query counted
+  //  every grade row, so 5 students × 2 subjects = 10 counted instead of 5.
+  //
+  //  Fix: sub-select the average per student first (AVG across their rows in
+  //  scope), then bucket that single representative score per student.
+  //  This guarantees SUM(all buckets) == COUNT(DISTINCT student_id in scope).
 
-  const gradeDistribution = await query<GradeDistributionRow[]>(
-    `SELECT
-       CASE
-         WHEN g.total >= 90 THEN 'A'
-         WHEN g.total >= 80 THEN 'B'
-         WHEN g.total >= 70 THEN 'C'
-         WHEN g.total >= 50 THEN 'D'
-         ELSE                    'F'
-       END                          AS grade,
-       COUNT(*)                     AS count
-     FROM grades g
-     INNER JOIN teacher_assignments ta
-       ON ta.class_id   = g.class_id
-      AND ta.subject_id = g.subject_id
-      AND ta.teacher_id = ?
-     WHERE g.total > 0
-     ${scopeFilter}
-     GROUP BY grade
-     ORDER BY FIELD(grade, 'A','B','C','D','F')`,
-    summaryParams
-  );
+  const gradingScales = await loadGradingScales();
 
-  // Ensure all five buckets are always present (even with count 0)
-  const GRADE_BUCKETS: Array<"A" | "B" | "C" | "D" | "F"> = ["A", "B", "C", "D", "F"];
-  const distMap = new Map(gradeDistribution.map((r) => [r.grade, Number(r.count)]));
+  interface StudentAvgRow { student_id: number; student_avg: number; gender: string }
+  let studentAvgRows: StudentAvgRow[];
+
+  if (homeroomMode && sectionId) {
+    // Homeroom mode: allow optional subject filtering
+    const distSemFilter = (semesterParam === "1" || semesterParam === "2")
+      ? " AND g.semester = ?"
+      : "";
+    const distSubFilter = subjectId ? " AND g.subject_id = ?" : "";
+    const distParams: (string | number)[] = [sectionId];
+    if (subjectId) distParams.push(subjectId);
+    if (semesterParam === "1" || semesterParam === "2") distParams.push(semesterParam);
+
+    studentAvgRows = await query<StudentAvgRow[]>(
+      `SELECT
+         g.student_id,
+         ROUND(AVG(g.average), 2) AS student_avg,
+         COALESCE(MAX(sp.gender), 'male') AS gender
+       FROM grades g
+       INNER JOIN student_profiles sp ON sp.user_id = g.student_id
+       WHERE g.total > 0
+         AND g.average > 0
+         AND sp.class_id = ?
+         ${distSubFilter}
+         ${distSemFilter}
+       GROUP BY g.student_id`,
+      distParams
+    );
+  } else {
+    studentAvgRows = await query<StudentAvgRow[]>(
+      `SELECT
+         g.student_id,
+         ROUND(AVG(g.average), 2) AS student_avg,
+         COALESCE(MAX(sp.gender), 'male') AS gender
+       FROM grades g
+       INNER JOIN teacher_assignments ta
+         ON ta.class_id   = g.class_id
+        AND ta.subject_id = g.subject_id
+        AND ta.teacher_id = ?
+       LEFT JOIN student_profiles sp ON sp.user_id = g.student_id
+       WHERE g.total > 0
+         AND g.average > 0
+       ${scopeFilter}
+       GROUP BY g.student_id`,
+      summaryParams
+    );
+  }
+
+  // Bucket each student's average using the live grading scale
+  type GradeBucket = "A" | "B" | "C" | "D" | "F";
+  const bucketMap: Record<GradeBucket, { count: number; male: number; female: number }> = {
+    A: { count: 0, male: 0, female: 0 },
+    B: { count: 0, male: 0, female: 0 },
+    C: { count: 0, male: 0, female: 0 },
+    D: { count: 0, male: 0, female: 0 },
+    F: { count: 0, male: 0, female: 0 },
+  };
+  for (const row of studentAvgRows) {
+    const { letter } = resolveGrade(Number(row.student_avg), gradingScales);
+    const bucket = letter.charAt(0).toUpperCase() as GradeBucket;
+    if (bucket in bucketMap) {
+      bucketMap[bucket].count++;
+      if (row.gender === "female") bucketMap[bucket].female++;
+      else bucketMap[bucket].male++;
+    }
+  }
+
+  const GRADE_BUCKETS: Array<GradeBucket> = ["A", "B", "C", "D", "F"];
   const normalizedDistribution = GRADE_BUCKETS.map((g) => ({
-    grade: g,
-    count: distMap.get(g) ?? 0,
+    grade:  g,
+    count:  bucketMap[g].count,
+    male:   bucketMap[g].male,
+    female: bucketMap[g].female,
   }));
 
   // ── 9. Return structured response ─────────────────────────────────────────
   return NextResponse.json({
     thresholdUsed: threshold,
+    semesterUsed:  semesterParam,
     filters: {
       subjects,
       sections,
     },
     summary: {
       overallAverage: summary?.overallAverage ?? 0,
-      passRate:       summary?.passRate       ?? 0,
+      passRate:       Math.min(100, Math.max(0, Number(summary?.passRate ?? 0))),
       atRiskCount:    summary?.atRiskCount    ?? 0,
       totalStudents:  summary?.totalStudents  ?? 0,
     },

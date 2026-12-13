@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query }       from "@/lib/db";
 import { getAuthUser } from "@/lib/auth";
+import { loadGradingScales, resolveGrade } from "@/lib/gradingScale";
 
 // ─── GET /api/teacher/dashboard-stats?class_id=<id|all> ──────────────────────
 // Returns analytics stats filtered by a specific class_id, or all classes.
@@ -118,22 +119,9 @@ export async function GET(req: NextRequest) {
         ),
 
     // ── Grade distribution — only graded rows (total > 0) ───────────────────
-    // Excluding total = 0 is critical: without it, every ungraded placeholder
-    // falls into the 'F' bucket producing misleading "X students at risk".
-    query<{ bucket: string; cnt: number }[]>(
-      `SELECT
-         CASE
-           WHEN average >= 80 THEN 'A'
-           WHEN average >= 70 THEN 'B'
-           WHEN average >= 60 THEN 'C'
-           WHEN average >= 50 THEN 'D'
-           ELSE 'F'
-         END AS bucket,
-         COUNT(*) AS cnt
-       FROM   grades g
-       WHERE  g.class_id IN (${ph})
-         AND  g.total > 0
-       GROUP  BY bucket`,
+    // Fetch raw averages; bucket dynamically in JS using grading_scales table.
+    query<{ average: number }[]>(
+      `SELECT average FROM grades g WHERE g.class_id IN (${ph}) AND g.total > 0`,
       classIds
     ),
 
@@ -164,8 +152,13 @@ export async function GET(req: NextRequest) {
     ),
   ]);
 
+  const gradingScales = await loadGradingScales();
   const distMap: Record<string, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
-  for (const r of gradeDistRows) distMap[r.bucket] = Number(r.cnt);
+  for (const r of gradeDistRows as { average: number }[]) {
+    const { letter } = resolveGrade(Number(r.average), gradingScales);
+    const bucket = letter.charAt(0).toUpperCase();
+    if (bucket in distMap) distMap[bucket] = (distMap[bucket] ?? 0) + 1;
+  }
 
   const atRiskCount = Number(atRiskRows[0]?.cnt ?? 0);
 

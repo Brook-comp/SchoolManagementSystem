@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
 
-  let body: { class_id?: number };
+  let body: { class_id?: number; semester?: string };
   try {
     body = await req.json();
   } catch {
@@ -41,6 +41,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { class_id } = body;
+  const semester = body.semester === "2" ? "2" : body.semester === "yearly" ? "yearly" : "1";
+
   if (!class_id || typeof class_id !== "number") {
     return NextResponse.json({ error: "class_id (number) is required" }, { status: 400 });
   }
@@ -76,29 +78,60 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ── 3. Verify ranks computed ─────────────────────────────────────────────
-    const ranksRows = await query<RanksComputedRow[]>(
-      `SELECT COUNT(DISTINCT student_id) > 0 AS has_ranks
-       FROM grades
-       WHERE class_id = ? AND average > 0`,
-      [class_id]
-    );
-    if (!ranksRows.length || !ranksRows[0].has_ranks) {
-      return NextResponse.json(
-        { error: "Cannot publish report cards: ranks have not been computed yet. Run 'Calculate Semester / Yearly Ranks' first." },
-        { status: 400 }
+    // ── 3. Verify ranks computed for this semester ───────────────────────────
+    const semestersToCheck = semester === "yearly" ? ["1", "2"] : [semester];
+
+    for (const sem of semestersToCheck) {
+      const ranksRows = await query<RanksComputedRow[]>(
+        `SELECT COUNT(DISTINCT student_id) > 0 AS has_ranks
+         FROM grades WHERE class_id = ? AND semester = ? AND average > 0`,
+        [class_id, sem]
       );
+      if (!ranksRows.length || !ranksRows[0].has_ranks) {
+        return NextResponse.json(
+          { error: `Cannot publish: ranks have not been computed for Semester ${sem}. Run 'Calculate Ranks' first.` },
+          { status: 400 }
+        );
+      }
     }
 
-    // ── 4. Already published guard ───────────────────────────────────────────
-    if (classData.status === "published") {
-      return NextResponse.json(
-        { error: "Report cards for this class have already been published.", published_at: classData.published_at },
-        { status: 400 }
+    // ── 4. Already published guard ────────────────────────────────────────────
+    if (semester === "yearly") {
+      // Both semesters must have been individually published first
+      for (const sem of ["1", "2"]) {
+        const semPub = await query<{ cnt: number }[]>(
+          `SELECT COUNT(*) AS cnt FROM grades WHERE class_id=? AND semester=? AND COALESCE(status,'draft')='published'`,
+          [class_id, sem]
+        );
+        if (Number(semPub[0]?.cnt ?? 0) === 0) {
+          return NextResponse.json(
+            { error: `Cannot publish yearly: Semester ${sem} has not been published yet. Publish each semester first.` },
+            { status: 400 }
+          );
+        }
+      }
+    } else {
+      const alreadyPublished = await query<{ cnt: number }[]>(
+        `SELECT COUNT(*) AS cnt FROM grades WHERE class_id=? AND semester=? AND COALESCE(status,'draft')='published'`,
+        [class_id, semester]
       );
+      if (Number(alreadyPublished[0]?.cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: `Semester ${semester} report cards for this class have already been published.` },
+          { status: 400 }
+        );
+      }
     }
 
-    // ── 5. Publish ───────────────────────────────────────────────────────────
+    // ── 5. Publish ────────────────────────────────────────────────────────────
+    if (semester !== "yearly") {
+      await query(
+        `UPDATE grades SET status = 'published'
+         WHERE class_id = ? AND semester = ? AND COALESCE(status,'draft') IN ('draft','submitted')`,
+        [class_id, semester]
+      );
+    }
+    // For yearly: individual semesters are already published; just update classes.status
     await query(
       "UPDATE classes SET status = 'published', published_at = NOW() WHERE id = ?",
       [class_id]
@@ -106,18 +139,19 @@ export async function POST(req: NextRequest) {
 
     const publishedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
     const classLabel  = `${classData.name} – Sec ${classData.section}`;
+    const semLabel    = semester === "yearly" ? "Yearly Cumulative" : semester === "1" ? "Semester I" : "Semester II";
 
     // ── 6. Activity log ──────────────────────────────────────────────────────
     await logActivity({
       actorId:    user.id,
       actorName:  user.name,
       action:     "published_report_cards",
-      label:      `Published report cards for ${classLabel} to students & parents`,
+      label:      `Published ${semLabel} report cards for ${classLabel} to students & parents`,
       targetType: "class",
       targetId:   class_id,
     });
 
-    return NextResponse.json({ success: true, published_at: publishedAt });
+    return NextResponse.json({ success: true, published_at: publishedAt, semester });
 
   } catch (err) {
     console.error("[publish] handler error:", (err as Error).message);

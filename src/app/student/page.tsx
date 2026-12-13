@@ -349,7 +349,7 @@ export default async function StudentDashboard() {
           {/* Semester comparison */}
           {(sem1Avg || sem2Avg) && (
             <div className="dk-card p-5">
-              <h2 className="font-semibold text-gray-900 dark:text-white text-sm mb-4">Semester Comparison</h2>
+              <h2 className="font-semibold text-sm mb-4" style={{ color: "var(--card-text)" }}>Semester Comparison</h2>
               <div className="space-y-4">
                 {sem1Avg && <ProgressBar label="Semester 1" pct={Number(sem1Avg)} color="bg-emerald-500" />}
                 {sem2Avg && <ProgressBar label="Semester 2" pct={Number(sem2Avg)} color="bg-teal-500" />}

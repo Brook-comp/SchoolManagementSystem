@@ -6,7 +6,7 @@ import { useState, useEffect } from "react";
 import Image from "next/image";
 import {
   LayoutDashboard, BookMarked, BarChart3,
-  CalendarDays, Users, Megaphone, Settings, LogOut, GraduationCap, ChevronUp, Home,
+  CalendarDays, Users, Megaphone, Settings, LogOut, GraduationCap, ChevronUp, Home, FolderOpen,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -24,6 +24,7 @@ const NAV_ITEMS = [
     items: [
       { href: "/teacher/schedule",      icon: CalendarDays, label: "Class Schedule",    badge: null },
       { href: "/teacher/students",      icon: Users,        label: "Student Directory", badge: null },
+      { href: "/teacher/materials",     icon: FolderOpen,   label: "Materials",         badge: null },
       { href: "/teacher/announcements", icon: Megaphone,    label: "Announcements",     badge: null },
     ],
   },

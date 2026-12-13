@@ -13,6 +13,7 @@ interface StudentRow {
   class_id:               number;
   class_name:             string;
   section:                string;
+  roll_number:            number | null;
   guardian_name:          string;
   guardian_relationship:  string;
   guardian_phone_primary: string;
@@ -53,6 +54,7 @@ export async function GET(req: NextRequest) {
          sp.class_id,
          c.name                        AS class_name,
          c.section,
+         sp.roll_number,
          sp.guardian_name,
          sp.guardian_relationship,
          sp.guardian_phone_primary,

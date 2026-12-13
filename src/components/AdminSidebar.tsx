@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   LayoutDashboard, Users, School, BookOpen, ClipboardList,
-  Megaphone, Settings, LogOut, ChevronUp, ShieldCheck, ShieldAlert,
+  Megaphone, Settings, LogOut, ChevronUp, ShieldCheck, ShieldAlert, Globe,
 } from "lucide-react";
 
 const NAV_GROUPS = [
@@ -67,8 +67,11 @@ export default function AdminSidebar({ userName, avatarUrl, role }: AdminSidebar
 
   const initials = (userName || "A").split(" ").map(w => w[0]).join("").toUpperCase().slice(0, 2);
 
-  const isActive = (href: string) =>
-    href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+  const isActive = (href: string) => {
+    if (href === "/admin") return pathname === "/admin";
+    if (href === "/admin/super-settings") return pathname === "/admin/super-settings";
+    return pathname.startsWith(href);
+  };
 
   useEffect(() => {
     fetch("/api/public/school-info")
@@ -92,7 +95,7 @@ export default function AdminSidebar({ userName, avatarUrl, role }: AdminSidebar
   }, [open]);
 
   return (
-    <aside className="sidebar-surface w-64 h-full min-h-screen flex flex-col select-none border-r">
+    <aside className="sidebar-surface w-64 h-screen flex flex-col select-none border-r">
 
       {/* Brand */}
       <div className="px-5 py-6 shrink-0" style={{borderBottom: "1px solid var(--sidebar-border)"}}>
@@ -127,7 +130,7 @@ export default function AdminSidebar({ userName, avatarUrl, role }: AdminSidebar
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-5">
+      <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-5 min-h-0">
         {/* Super admin top link */}
         {role === "super_admin" && (() => {
           const href   = "/admin/super-settings";
@@ -163,13 +166,17 @@ export default function AdminSidebar({ userName, avatarUrl, role }: AdminSidebar
           );
         })()}
 
-        {NAV_GROUPS.map(group => (
+        {NAV_GROUPS.map(group => {
+          const items = group.group === "Content" && role === "super_admin"
+            ? [...group.items, { href: "/admin/super-settings/cms", icon: Globe, label: "Landing Page CMS" }]
+            : group.items;
+          return (
           <div key={group.group}>
             <p className="text-[10px] font-semibold uppercase tracking-widest px-3 mb-2" style={{color: "var(--sidebar-group-txt)"}}>
               {group.group}
             </p>
             <ul className="space-y-0.5">
-              {group.items.map(({ href, icon: Icon, label }) => {
+              {items.map(({ href, icon: Icon, label }) => {
                 const active = isActive(href);
                 return (
                   <li key={href}>
@@ -196,17 +203,18 @@ export default function AdminSidebar({ userName, avatarUrl, role }: AdminSidebar
               })}
             </ul>
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       {/* System info strip */}
-      <div className="mx-3 mb-2 px-3 py-2.5 rounded-xl" style={{backgroundColor: "var(--sidebar-strip-bg)", border: "1px solid var(--sidebar-border)"}}>
+      <div className="mx-3 mb-2 px-3 py-2.5 rounded-xl shrink-0" style={{backgroundColor: "var(--sidebar-strip-bg)", border: "1px solid var(--sidebar-border)"}}>
         <p className="text-[10px] uppercase tracking-wider font-semibold" style={{color: "var(--sidebar-group-txt)"}}>System</p>
         <p className="text-xs font-medium mt-0.5 truncate" style={{color: "var(--sidebar-muted)"}}>{schoolInfo.schoolName}</p>
       </div>
 
       {/* Profile footer */}
-      <div className="mx-3 mb-3 pt-3" style={{borderTop: "1px solid var(--sidebar-border)"}} ref={ref}>
+      <div className="mx-3 mb-3 pt-3 shrink-0" style={{borderTop: "1px solid var(--sidebar-border)"}} ref={ref}>
         {open && (
           <div className="mb-2 rounded-xl overflow-hidden shadow-xl border" style={{backgroundColor: "var(--sidebar-popup-bg)", borderColor: "var(--sidebar-border)"}}>
             <div className="px-4 py-3" style={{borderBottom: "1px solid var(--sidebar-border)"}}>

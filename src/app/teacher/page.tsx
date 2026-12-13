@@ -22,7 +22,6 @@ export default async function TeacherDashboard() {
 
   const [
     assignmentCountRows,
-    materialsCountRows,
     assignments,
     totalStudentsRows,
     pendingGradesRows,
@@ -39,10 +38,6 @@ export default async function TeacherDashboard() {
         // Counts for header stats (independent of grades)
         query<{ count: number }[]>(
           "SELECT COUNT(*) AS count FROM teacher_assignments WHERE teacher_id = ?",
-          [user.id]
-        ),
-        query<{ count: number }[]>(
-          "SELECT COUNT(*) AS count FROM materials WHERE teacher_id = ?",
           [user.id]
         ),
 
@@ -168,7 +163,7 @@ export default async function TeacherDashboard() {
       console.error("[teacher/page] DB error — rendering with empty data:", (err as Error).message);
       const zero = [{ count: 0 }];
       return [
-        zero, zero, [], [{ total: 0 }], zero,
+        zero, [], [{ total: 0 }], zero,
         [{ avg: 0 }], [], [{ val: 0 }], [{ val: 0 }], [],
         [{ cnt: 0 }],
       ];
@@ -194,7 +189,6 @@ export default async function TeacherDashboard() {
     <TeacherDashboardClient
       userName        = {user.name}
       assignmentCount = {(assignmentCountRows as { count: number }[])[0]?.count ?? 0}
-      materialsCount  = {(materialsCountRows  as { count: number }[])[0]?.count ?? 0}
       assignments     = {assignments as AssignmentRow[]}
       greeting        = {greeting}
       initialStats    = {{

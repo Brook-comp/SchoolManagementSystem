@@ -9,6 +9,7 @@ import {
 import type { ReportCardPayload }
   from "@/app/api/teacher/homeroom/report-card/[studentId]/route";
 import { ReportCard } from "./ReportCardTemplate";
+import type { GradeScale } from "@/lib/gradingScale";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -51,6 +52,15 @@ export default function BatchReportCardPage() {
   const [batchReady,   setBatchReady]   = useState(false);
 
   const batchRef = useRef<HTMLDivElement>(null);
+
+  // ── Grading scales (fetched once) ─────────────────────────────────────────
+  const [gradingScales, setGradingScales] = useState<GradeScale[]>([]);
+  useEffect(() => {
+    fetch("/api/admin/grading-scales")
+      .then(r => r.ok ? r.json() : [])
+      .then((d: GradeScale[]) => { if (Array.isArray(d)) setGradingScales(d); })
+      .catch(() => {});
+  }, []);
 
   // ── Load roster ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -297,6 +307,7 @@ export default function BatchReportCardPage() {
                 setBatchRemarks(prev => ({ ...prev, [d.student_id]: v }))
               }
               editable={false}
+              gradingScales={gradingScales}
             />
           ))}
         </div>

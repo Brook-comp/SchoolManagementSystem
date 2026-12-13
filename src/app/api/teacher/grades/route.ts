@@ -100,11 +100,12 @@ export async function GET(req: NextRequest) {
 
   const schema = await detectSchema();
 
-  // Build SELECT list defensively — only include columns that exist
+  // Build SELECT list defensively — only include columns that exist.
+  // Every fragment MUST end with a comma; the next selected column is g.test_mark.
   const extraSelects = [
-    schema.hasQuizMark  ? "g.quiz_mark, g.assignment_mark, g.mid_mark," : "NULL AS quiz_mark, NULL AS assignment_mark, NULL AS mid_mark,",
+    schema.hasQuizMark   ? "g.quiz_mark, g.assignment_mark, g.mid_mark," : "NULL AS quiz_mark, NULL AS assignment_mark, NULL AS mid_mark,",
     schema.hasExtraMarks ? "g.extra_marks," : "NULL AS extra_marks,",
-    schema.hasStatus     ? "COALESCE(g.status, 'draft') AS status" : "'draft' AS status",
+    schema.hasStatus     ? "COALESCE(g.status, 'draft') AS status," : "'draft' AS status,",
   ].join("\n            ");
 
   const rows = await safeQuery<GradeRow[]>(
@@ -187,7 +188,28 @@ export async function POST(req: NextRequest) {
   const schema = await detectSchema();
 
   // ── 1. Lock guard ─────────────────────────────────────────────────────────
-  if (schema.hasGradesLocked) {
+  // Check per-semester: a class-wide grades_locked flag means Semester 1 was
+  // finalized, but Semester 2 must remain editable until it is specifically
+  // published. We check whether THIS semester's grade rows are already
+  // published instead of using the class-wide flag.
+  if (schema.hasGradesLocked && schema.hasStatus) {
+    const publishedRows = await safeQuery<{ cnt: number }[]>(
+      `SELECT COUNT(*) AS cnt
+       FROM grades
+       WHERE class_id   = ?
+         AND subject_id = ?
+         AND semester   = ?
+         AND COALESCE(status, 'draft') = 'published'`,
+      [first.class_id, first.subject_id, first.semester]
+    );
+    if (Number(publishedRows[0]?.cnt ?? 0) > 0) {
+      return NextResponse.json(
+        { error: "Grades are locked for this class. Contact the homeroom teacher." },
+        { status: 403 }
+      );
+    }
+  } else if (schema.hasGradesLocked) {
+    // Fallback for installs without grades.status: use class-wide lock
     const classRows = await safeQuery<{ grades_locked: number | null }[]>(
       `SELECT COALESCE(grades_locked, 0) AS grades_locked FROM classes WHERE id = ? LIMIT 1`,
       [first.class_id]
@@ -281,8 +303,17 @@ export async function POST(req: NextRequest) {
     const quizMark:   number | null = sanitizeNullableNum(cappedComponents["quiz"]);
     const assignMark: number | null = sanitizeNullableNum(cappedComponents["assignment"]);
     const midMark:    number | null = sanitizeNullableNum(cappedComponents["mid"]);
-    const extraJSON:  string | null =
-      Object.keys(extraCapped).length ? JSON.stringify(extraCapped) : null;
+    // Persist custom CA components (anything other than quiz/assignment/mid)
+    // inside extra_marks so they can be restored on reload. Extra-column values
+    // stay in the same JSON object under their extra_* keys.
+    const persistExtra: Record<string, number> = { ...extraCapped };
+    for (const c of caComponents) {
+      if (c.key !== "quiz" && c.key !== "assignment" && c.key !== "mid") {
+        persistExtra[c.key] = cappedComponents[c.key] ?? 0;
+      }
+    }
+    const extraJSON: string | null =
+      Object.keys(persistExtra).length ? JSON.stringify(persistExtra) : null;
 
     aggregated.push({
       student_id:  sanitizeInt(g.student_id)!,

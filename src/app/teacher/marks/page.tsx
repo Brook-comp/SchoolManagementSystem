@@ -6,7 +6,7 @@ import {
   BookMarked, Save, RefreshCw, ChevronDown,
   Trophy, AlertCircle, CheckCircle2, Loader2,
   Lock, Settings2, PlusCircle, X, ShieldAlert,
-  FileEdit, Send, ClipboardCheck,
+  FileEdit, Send, ClipboardCheck, Download,
 } from "lucide-react";
 import type { TeacherAssignment } from "@/lib/types";
 import type { CAComponent, AssessmentConfig } from "@/app/api/teacher/marks/config/route";
@@ -39,6 +39,7 @@ interface ExtraCol { id: string; label: string; max: number; }
 interface GradeRow {
   student_id:   number;
   student_name: string;
+  roll_number:  number | null;
   components:   Record<string, number>;
   extra:        Record<string, number>;
   final_mark:   number;
@@ -72,7 +73,85 @@ function computeRow(
   return { ca_total, total: round2(ca_total + fin + extraSum) };
 }
 
-function letterGrade(t: number): string {
+type RawGrade = {
+  student_id: number;
+  quiz_mark: number | null;
+  assignment_mark: number | null;
+  mid_mark: number | null;
+  test_mark: number;
+  exam_mark: number;
+  extra_marks: string | null;
+  rank: number;
+  status: "draft" | "submitted" | "published" | null;
+};
+
+const STANDARD_CA_KEYS = new Set(["quiz", "assignment", "mid"]);
+
+/** Rebuild component + extra-column values from a DB grade row. */
+function hydrateFromGrade(g: RawGrade | undefined, caComponents: CAComponent[]): {
+  components: Record<string, number>;
+  extra: Record<string, number>;
+} {
+  const components: Record<string, number> = {};
+  let extra: Record<string, number> = {};
+  if (g?.extra_marks) {
+    try { extra = JSON.parse(g.extra_marks) as Record<string, number>; } catch { extra = {}; }
+  }
+
+  if (!g) {
+    for (const c of caComponents) components[c.key] = 0;
+    return { components, extra };
+  }
+
+  const colMap: Record<string, number | null> = {
+    quiz: g.quiz_mark,
+    assignment: g.assignment_mark,
+    mid: g.mid_mark,
+  };
+  const hasIndividualCols =
+    g.quiz_mark != null || g.assignment_mark != null || g.mid_mark != null;
+  const caTotal = Number(g.test_mark) || 0;
+
+  if (hasIndividualCols) {
+    for (const c of caComponents) {
+      if (STANDARD_CA_KEYS.has(c.key)) {
+        components[c.key] = Number(colMap[c.key] ?? 0) || 0;
+      } else if (extra[c.key] != null) {
+        components[c.key] = Number(extra[c.key]) || 0;
+        delete extra[c.key];
+      } else {
+        components[c.key] = 0;
+      }
+    }
+    // Already-saved rows stored custom CA only inside test_mark (CA total).
+    const loadedSum = round2(caComponents.reduce((s, c) => s + (components[c.key] ?? 0), 0));
+    const leftover = round2(caTotal - loadedSum);
+    if (leftover > 0.009) {
+      const custom = caComponents.filter(c => !STANDARD_CA_KEYS.has(c.key) && (components[c.key] ?? 0) === 0);
+      if (custom.length === 1) {
+        components[custom[0].key] = leftover;
+      } else if (custom.length > 1) {
+        const maxSum = custom.reduce((s, c) => s + c.max, 0) || 1;
+        for (const c of custom) components[c.key] = round2((leftover * c.max) / maxSum);
+      }
+    }
+  } else {
+    const compSum = caComponents.reduce((acc, c) => acc + c.max, 0) || 1;
+    for (const c of caComponents) {
+      components[c.key] = parseFloat(((caTotal * c.max) / compSum).toFixed(2));
+    }
+    for (const c of caComponents) delete extra[c.key];
+  }
+
+  return { components, extra };
+}
+
+function letterGrade(t: number, scales?: { min_percent: number; letter: string }[]): string {
+  if (scales && scales.length > 0) {
+    const sorted = [...scales].sort((a, b) => b.min_percent - a.min_percent);
+    for (const s of sorted) if (t >= s.min_percent) return s.letter;
+    return "F";
+  }
   if (t >= 90) return "A+"; if (t >= 85) return "A";  if (t >= 80) return "A−";
   if (t >= 75) return "B+"; if (t >= 70) return "B";  if (t >= 65) return "B−";
   if (t >= 60) return "C+"; if (t >= 55) return "C";  if (t >= 50) return "C−";
@@ -96,6 +175,182 @@ function progressBarColor(t: number) {
 function inputBorderColor(rowTotal: number, hasMarks: boolean): string {
   if (hasMarks && rowTotal < PASS_THRESHOLD) return "#f87171";
   return "var(--card-border)";
+}
+
+// ─── Export Utilities ─────────────────────────────────────────────────────────
+function exportToCSV(data: string[][], filename: string) {
+  const csvContent = data.map(row => 
+    row.map(cell => {
+      const str = String(cell ?? "");
+      // Escape quotes and wrap in quotes if contains comma, quote, or newline
+      if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }).join(",")
+  ).join("\n");
+  
+  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.setAttribute("href", url);
+  link.setAttribute("download", filename);
+  link.style.visibility = "hidden";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+interface ExportRow extends GradeRow {
+  components: Record<string, number>;
+}
+
+function exportSemesterScores(
+  rows: ExportRow[],
+  config: AssessmentConfig,
+  assignment: TeacherAssignment,
+  semester: "1" | "2",
+  scales?: { min_percent: number; letter: string }[]
+) {
+  const headers = [
+    "No.",
+    "Student Name",
+    ...config.ca_components.map(c => c.label),
+    "Final Exam",
+    "Semester Total (%)",
+    "Letter Grade",
+  ];
+
+  // Sort alphabetically by name
+  const sortedRows = rows
+    .filter(r => r.total > 0)
+    .sort((a, b) => a.student_name.localeCompare(b.student_name));
+
+  // Generate sequential numbers or use roll_number
+  const dataRows = sortedRows.map((r, index) => [
+    String(r.roll_number ?? index + 1), // Use roll_number if available, else sequential 1, 2, 3...
+    r.student_name,
+    ...config.ca_components.map(c => String(r.components[c.key] ?? 0)),
+    String(r.final_mark),
+    r.total.toFixed(2),
+    letterGrade(r.total, scales),
+  ]);
+
+  const data = [headers, ...dataRows];
+  const filename = `${assignment.class_name}_Sec${assignment.section}_${assignment.subject_name}_Sem${semester}_${new Date().toISOString().split("T")[0]}.csv`;
+  exportToCSV(data, filename);
+}
+
+async function exportAnnualScores(
+  assignment: TeacherAssignment,
+  academicYear: string
+) {
+  try {
+    // Fetch both semesters data AND dynamic grading scales in parallel
+    const [sem1Res, sem2Res, studentsRes, scalesRes] = await Promise.all([
+      fetch(`/api/teacher/grades?class_id=${assignment.class_id}&subject_id=${assignment.subject_id}&semester=1`),
+      fetch(`/api/teacher/grades?class_id=${assignment.class_id}&subject_id=${assignment.subject_id}&semester=2`),
+      fetch(`/api/teacher/students?class_id=${assignment.class_id}`),
+      fetch(`/api/admin/grading-scales`),
+    ]);
+
+    if (!sem1Res.ok || !sem2Res.ok || !studentsRes.ok) {
+      alert("Failed to fetch semester data for export");
+      return;
+    }
+
+    const scales: { min_percent: number; letter: string }[] = scalesRes.ok ? await scalesRes.json() : [];
+
+    const sem1Data: RawGrade[] = await sem1Res.json();
+    const sem2Data: RawGrade[] = await sem2Res.json();
+    const students: { user_id: number; name: string; roll_number: number | null }[] = await studentsRes.json();
+
+    // Build maps by student_id
+    const sem1Map = new Map(sem1Data.map(g => [g.student_id, g]));
+    const sem2Map = new Map(sem2Data.map(g => [g.student_id, g]));
+
+    // Merge all unique students
+    const allStudentIds = new Set([
+      ...sem1Data.map(g => g.student_id),
+      ...sem2Data.map(g => g.student_id),
+    ]);
+
+    const studentMap = new Map(students.map(s => [s.user_id, s]));
+
+    const headers = [
+      "No.",
+      "Student Name",
+      "Semester 1 Total (%)",
+      "Semester 2 Total (%)",
+      "Annual Average (%)",
+      "Letter Grade",
+      "Promotion Status",
+    ];
+
+    const dataRows: Array<{ 
+      studentId: number; 
+      name: string; 
+      rollNumber: number | null;
+      sem1: string; 
+      sem2: string; 
+      avg: string; 
+      grade: string; 
+      status: string; 
+    }> = [];
+
+    allStudentIds.forEach(studentId => {
+      const sem1 = sem1Map.get(studentId);
+      const sem2 = sem2Map.get(studentId);
+      const student = studentMap.get(studentId);
+      
+      const sem1Total = sem1 ? Number(sem1.test_mark || 0) + Number(sem1.exam_mark || 0) : 0;
+      const sem2Total = sem2 ? Number(sem2.test_mark || 0) + Number(sem2.exam_mark || 0) : 0;
+      
+      let annualAvg = 0;
+      if (sem1Total > 0 && sem2Total > 0) {
+        annualAvg = (sem1Total + sem2Total) / 2;
+      } else if (sem1Total > 0) {
+        annualAvg = sem1Total;
+      } else if (sem2Total > 0) {
+        annualAvg = sem2Total;
+      }
+
+      const grade = letterGrade(annualAvg, scales);
+      const promotionStatus = annualAvg >= PASS_THRESHOLD ? "Promoted" : "At Risk";
+
+      dataRows.push({
+        studentId,
+        name: student?.name || "Unknown",
+        rollNumber: student?.roll_number ?? null,
+        sem1: sem1Total.toFixed(2),
+        sem2: sem2Total.toFixed(2),
+        avg: annualAvg.toFixed(2),
+        grade,
+        status: promotionStatus,
+      });
+    });
+
+    // Sort alphabetically by name
+    dataRows.sort((a, b) => a.name.localeCompare(b.name));
+
+    // Generate sequential numbers or use roll_number
+    const finalRows = dataRows.map((row, index) => [
+      String(row.rollNumber ?? index + 1), // Use roll_number if available, else sequential
+      row.name,
+      row.sem1,
+      row.sem2,
+      row.avg,
+      row.grade,
+      row.status,
+    ]);
+
+    const data = [headers, ...finalRows];
+    const filename = `${assignment.class_name}_Sec${assignment.section}_${assignment.subject_name}_Annual_${academicYear}_${new Date().toISOString().split("T")[0]}.csv`;
+    exportToCSV(data, filename);
+  } catch (error) {
+    console.error("Export failed:", error);
+    alert("Failed to export annual scores. Please try again.");
+  }
 }
 
 // ─── Submission Modal ─────────────────────────────────────────────────────────
@@ -301,6 +556,10 @@ export default function GradebookPage() {
   const [submitting,       setSubmitting]       = useState(false);
   const [submitError,      setSubmitError]      = useState<string | null>(null);
 
+  // ── Export state ─────────────────────────────────────────────────────────
+  const [showExportMenu,   setShowExportMenu]   = useState(false);
+  const [exporting,        setExporting]        = useState(false);
+
   // ── Assessment config ────────────────────────────────────────────────────
   const [config,          setConfig]          = useState<AssessmentConfig>(DEFAULT_CONFIG);
   const [configSaved,     setConfigSaved]     = useState(false);
@@ -322,6 +581,7 @@ export default function GradebookPage() {
   const [saving,          setSaving]          = useState(false);
   const [saveStatus,      setSaveStatus]      = useState<"idle" | "saved" | "error" | "locked">("idle");
   const [saveErrorMsg,    setSaveErrorMsg]    = useState<string | null>(null);
+  const [saveInfo,        setSaveInfo]        = useState<{ count: number; savedAt: string } | null>(null);
 
   // ── URL student highlight ────────────────────────────────────────────────
   const [highlightedStudentId, setHighlightedStudentId] = useState<number | null>(null);
@@ -358,43 +618,156 @@ export default function GradebookPage() {
       .catch(() => {});
   }, []);
 
-  // ── Load assignments on mount ─────────────────────────────────────────────
+  // ── Load assignments on mount + initial grade hydration ─────────────────
+  // This effect fetches everything needed on page load/refresh:
+  // 1. Assignments list
+  // 2. Restores last selection (localStorage → first in list)
+  // 3. Directly calls the grade-loading logic inline so there is zero
+  //    dependency on callback timing or refs — grades always appear.
   useEffect(() => {
-    fetch("/api/teacher/assignments")
-      .then(r => r.json())
-      .then((data: TeacherAssignment[]) => {
-        const list = Array.isArray(data) ? data : [];
-        setAssignments(list);
-        const urlClassId   = searchParams.get("class_id");
-        const urlSubjectId = searchParams.get("subject_id");
-        const urlStudentId = searchParams.get("student_id");
-        if (urlStudentId) setHighlightedStudentId(Number(urlStudentId));
-        if (urlClassId && list.length > 0) {
-          const match =
-            (urlSubjectId
-              ? list.find(a => String(a.class_id) === urlClassId && String(a.subject_id) === urlSubjectId)
-              : undefined)
-            ?? list.find(a => String(a.class_id) === urlClassId);
-          if (match) { setSelectedAssignment(match); loadConfigAndGrades(match, "1"); }
+    let cancelled = false;
+
+    async function boot() {
+      // ── a. Fetch assignments ────────────────────────────────────────────
+      let list: TeacherAssignment[] = [];
+      try {
+        const r = await fetch("/api/teacher/assignments");
+        const data = await r.json();
+        list = Array.isArray(data) ? data : [];
+      } catch {
+        setAssignments([]);
+        return;
+      }
+      if (cancelled) return;
+      setAssignments(list);
+      if (list.length === 0) return;
+
+      // ── b. Determine which assignment + semester to load ────────────────
+      const urlClassId   = searchParams.get("class_id");
+      const urlSubjectId = searchParams.get("subject_id");
+      const urlStudentId = searchParams.get("student_id");
+      if (urlStudentId) setHighlightedStudentId(Number(urlStudentId));
+
+      let target: TeacherAssignment | undefined;
+      let targetSem: "1" | "2" = "1";
+
+      if (urlClassId) {
+        target =
+          (urlSubjectId
+            ? list.find(a => String(a.class_id) === urlClassId && String(a.subject_id) === urlSubjectId)
+            : undefined)
+          ?? list.find(a => String(a.class_id) === urlClassId);
+      } else {
+        // Try localStorage
+        try {
+          const saved = localStorage.getItem("gradebook_last");
+          if (saved) {
+            const { classId, subjectId, sem } = JSON.parse(saved) as {
+              classId: number; subjectId: number; sem: "1" | "2";
+            };
+            target = list.find(a => a.class_id === classId && a.subject_id === subjectId);
+            if (target) targetSem = sem === "2" ? "2" : "1";
+          }
+        } catch { /* ignore */ }
+        // Fall back to first assignment
+        if (!target) {
+          target = list[0];
+          try {
+            localStorage.setItem("gradebook_last", JSON.stringify({
+              classId: target.class_id, subjectId: target.subject_id, sem: "1",
+            }));
+          } catch { /* ignore */ }
         }
-      })
-      .catch(() => setAssignments([]));
+      }
+
+      if (!target) return;
+
+      setSelectedAssignment(target);
+      setSemester(targetSem);
+
+      // ── c. Fetch config + grades + students directly (no ref, no callback) ─
+      // Inlining this here guarantees it runs immediately on mount with no
+      // stale-closure or timing issues.
+      if (cancelled) return;
+      setConfigLoading(true);
+      setLoadingStudents(true);
+      setConfigError(null);
+      setRows([]);
+      setClassLocked(false);
+      setIsSubmitted(false);
+
+      try {
+        const [cfgRes, gradeData, stuRes] = await Promise.all([
+          fetch(`/api/teacher/marks/config?class_id=${target.class_id}&subject_id=${target.subject_id}&semester=${targetSem}`),
+          fetch(`/api/teacher/grades?class_id=${target.class_id}&subject_id=${target.subject_id}&semester=${targetSem}`)
+            .then(r => r.ok ? r.json() : []).catch(() => []),
+          fetch(`/api/teacher/students?class_id=${target.class_id}`)
+            .then(r => r.ok ? r.json() : []).catch(() => []),
+        ]);
+
+        if (cancelled) return;
+        if (!cfgRes.ok) throw new Error("Failed to load config");
+
+        const { config: loadedConfig } = (await cfgRes.json()) as { config: AssessmentConfig; saved: boolean };
+        setConfig(loadedConfig);
+        setDraftConfig(JSON.parse(JSON.stringify(loadedConfig)));
+        setConfigSaved(true);
+
+        const students: { user_id: number; name: string; roll_number: number | null }[] = Array.isArray(stuRes) ? stuRes : [];
+        const grades: RawGrade[] = Array.isArray(gradeData) ? gradeData : [];
+
+        setIsSubmitted(grades.some(g => g.status === "submitted" || g.status === "published"));
+        setClassLocked(grades.some(g => g.status === "published"));
+
+        const gradeMap = new Map(grades.map(g => [Number(g.student_id), g]));
+        const built: GradeRow[] = students.map(s => {
+          const g = gradeMap.get(Number(s.user_id));
+          const { components, extra } = hydrateFromGrade(g, loadedConfig.ca_components);
+          const finalMark = g ? Number(g.exam_mark) || 0 : 0;
+          const { ca_total, total } = computeRow(components, extra, finalMark, loadedConfig, extraCols);
+          return {
+            student_id: s.user_id, student_name: s.name, roll_number: s.roll_number,
+            components, extra, final_mark: finalMark,
+            ca_total, total, rank: g?.rank, db_status: g?.status ?? null, dirty: false,
+          };
+        });
+
+        if (!cancelled) setRows(built);
+      } catch {
+        if (!cancelled) setConfigError("Could not load assessment configuration.");
+      } finally {
+        if (!cancelled) { setConfigLoading(false); setLoadingStudents(false); }
+      }
+    }
+
+    boot();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Load config + grades ──────────────────────────────────────────────────
+  // ── Load config + grades (user-driven: assignment change, semester switch, refresh, submit) ──
+  // The initial page-load/refresh hydration is handled by boot() in the mount useEffect above.
+  // This function is called only for subsequent user interactions.
+  const loadConfigAndGradesRef = useRef<(a: TeacherAssignment, sem: "1" | "2") => Promise<void>>(
+    async () => {}
+  );
+
   const loadConfigAndGrades = useCallback(async (a: TeacherAssignment, sem: "1" | "2") => {
     setConfigLoading(true);
+    setLoadingStudents(true);
     setConfigError(null);
     setRows([]);
     setClassLocked(false);
     setIsSubmitted(false);
 
     try {
-      const [cfgRes, gradeData] = await Promise.all([
+      // ── Fetch config + grades + students in parallel ──────────────────────
+      const [cfgRes, gradeData, stuRes] = await Promise.all([
         fetch(`/api/teacher/marks/config?class_id=${a.class_id}&subject_id=${a.subject_id}&semester=${sem}`),
         fetch(`/api/teacher/grades?class_id=${a.class_id}&subject_id=${a.subject_id}&semester=${sem}`)
-          .then(r => r.json()).catch(() => []),
+          .then(r => r.ok ? r.json() : []).catch(() => []),
+        fetch(`/api/teacher/students?class_id=${a.class_id}`)
+          .then(r => r.ok ? r.json() : []).catch(() => []),
       ]);
 
       if (!cfgRes.ok) throw new Error("Failed to load config");
@@ -403,112 +776,55 @@ export default function GradebookPage() {
       setDraftConfig(JSON.parse(JSON.stringify(loadedConfig)));
       setConfigSaved(true);
 
-      await loadGrades(a, sem, loadedConfig, gradeData);
-    } catch {
-      setConfigError("Could not load assessment configuration.");
-    } finally {
-      setConfigLoading(false);
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Load grades ───────────────────────────────────────────────────────────
-  const loadGrades = useCallback(async (
-    a: TeacherAssignment,
-    sem: "1" | "2",
-    cfg: AssessmentConfig,
-    prefetchedGrades?: unknown
-  ) => {
-    setLoadingStudents(true);
-    setRows([]);
-    try {
-      const [stuRes, gradeData] = await Promise.all([
-        fetch(`/api/teacher/students?class_id=${a.class_id}`).then(r => r.json()).catch(() => []),
-        prefetchedGrades !== undefined
-          ? Promise.resolve(prefetchedGrades)
-          : fetch(`/api/teacher/grades?class_id=${a.class_id}&subject_id=${a.subject_id}&semester=${sem}`)
-              .then(r => r.json()).catch(() => []),
-      ]);
-
-      // Students API returns user_id (not id) — type must match the actual response
-      const students: { user_id: number; name: string }[] = Array.isArray(stuRes) ? stuRes : [];
-      type RawGrade = {
-        student_id: number; quiz_mark: number | null; assignment_mark: number | null;
-        mid_mark: number | null; test_mark: number; exam_mark: number;
-        extra_marks: string | null; rank: number;
-        status: "draft" | "submitted" | "published" | null;
-      };
+      // ── Hydrate rows from DB data ─────────────────────────────────────────
+      const students: { user_id: number; name: string; roll_number: number | null }[] = Array.isArray(stuRes) ? stuRes : [];
       const grades: RawGrade[] = Array.isArray(gradeData) ? gradeData : [];
 
-      // Detect submission / homeroom-lock from DB status values
-      const anySubmitted  = grades.some(g => g.status === "submitted");
-      const anyPublished  = grades.some(g => g.status === "published");
+      const anySubmitted = grades.some(g => g.status === "submitted");
+      const anyPublished = grades.some(g => g.status === "published");
       setIsSubmitted(anySubmitted || anyPublished);
       setClassLocked(anyPublished);
 
-      const gradeMap = new Map(grades.map(g => [g.student_id, g]));
+      const gradeMap = new Map(grades.map(g => [Number(g.student_id), g]));
 
       const built: GradeRow[] = students.map(s => {
-        const g = gradeMap.get(s.user_id);
-        const components: Record<string, number> = {};
-        if (g) {
-          // Prefer individual component columns when they exist AND their sum
-          // is consistent with test_mark (the stored CA total).
-          // If all component columns are non-null but sum to 0 while test_mark > 0,
-          // the row was saved in legacy format — reconstruct proportionally from test_mark.
-          const hasIndividualCols =
-            g.quiz_mark != null || g.assignment_mark != null || g.mid_mark != null;
-
-          const componentSum = hasIndividualCols
-            ? (Number(g.quiz_mark ?? 0) + Number(g.assignment_mark ?? 0) + Number(g.mid_mark ?? 0))
-            : 0;
-
-          const caTotal   = Number(g.test_mark) || 0;
-          // Use individual columns when they have data OR when test_mark is also 0
-          // (all-zero entry is valid). Fall back to proportional split only when
-          // components are all zero but test_mark carries a real value.
-          const useIndividual = hasIndividualCols && (componentSum > 0 || caTotal === 0);
-
-          if (useIndividual) {
-            const mapping: Record<string, number | null> = {
-              quiz: g.quiz_mark, assignment: g.assignment_mark, mid: g.mid_mark,
-            };
-            for (const c of cfg.ca_components) {
-              components[c.key] = Number(mapping[c.key] ?? 0) || 0;
-            }
-          } else {
-            // Legacy format: CA total stored in test_mark, split proportionally
-            const compSum = cfg.ca_components.reduce((acc, c) => acc + c.max, 0) || 1;
-            for (const c of cfg.ca_components) {
-              components[c.key] = parseFloat(((caTotal * c.max) / compSum).toFixed(2));
-            }
-          }
-        } else {
-          for (const c of cfg.ca_components) components[c.key] = 0;
-        }
-
-        let extra: Record<string, number> = {};
-        if (g?.extra_marks) {
-          try { extra = JSON.parse(g.extra_marks) as Record<string, number>; } catch { /* ignore */ }
-        }
-
+        const g = gradeMap.get(Number(s.user_id));
+        const { components, extra } = hydrateFromGrade(g, loadedConfig.ca_components);
         const finalMark = g ? Number(g.exam_mark) || 0 : 0;
-        const { ca_total, total } = computeRow(components, extra, finalMark, cfg, extraCols);
+        const { ca_total, total } = computeRow(components, extra, finalMark, loadedConfig, extraCols);
 
         return {
-          student_id: s.user_id, student_name: s.name,
-          components, extra, final_mark: finalMark,
-          ca_total, total, rank: g?.rank,
-          db_status: g?.status ?? null,
-          dirty: false,
+          student_id:   s.user_id,
+          student_name: s.name,
+          roll_number:  s.roll_number,
+          components,
+          extra,
+          final_mark:   finalMark,
+          ca_total,
+          total,
+          rank:         g?.rank,
+          db_status:    g?.status ?? null,
+          dirty:        false,
         };
       });
 
       setRows(built);
     } catch {
+      setConfigError("Could not load assessment configuration.");
       setRows([]);
+    } finally {
+      setConfigLoading(false);
+      setLoadingStudents(false);
     }
-    setLoadingStudents(false);
-  }, [extraCols]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extraCols]);
+
+  // ── Update the ref synchronously during render (not in a useEffect) ───────
+  // This ensures the ref is current before any async .then() callback fires,
+  // fixing the blank-on-refresh bug where the mount useEffect's async handler
+  // would call loadConfigAndGradesRef.current before the useEffect that sets
+  // the ref had a chance to run.
+  loadConfigAndGradesRef.current = loadConfigAndGrades;
 
   // ── Config: apply locally ─────────────────────────────────────────────────
   function applyDraftConfig() {
@@ -623,12 +939,28 @@ export default function GradebookPage() {
     setSubmitError(null);
     setIsSubmitted(false);
     setExtraCols([]);
-    loadConfigAndGrades(a, semester);
+    // Persist so returning to the page auto-restores this selection
+    try {
+      localStorage.setItem("gradebook_last", JSON.stringify({
+        classId: a.class_id, subjectId: a.subject_id, sem: semester,
+      }));
+    } catch { /* ignore */ }
+    loadConfigAndGradesRef.current(a, semester);
   }
 
   function handleSemesterChange(sem: "1" | "2") {
     setSemester(sem);
-    if (selectedAssignment) loadConfigAndGrades(selectedAssignment, sem);
+    // Keep sessionStorage in sync with the new semester
+    if (selectedAssignment) {
+      try {
+        localStorage.setItem("gradebook_last", JSON.stringify({
+          classId: selectedAssignment.class_id,
+          subjectId: selectedAssignment.subject_id,
+          sem,
+        }));
+      } catch { /* ignore */ }
+      loadConfigAndGradesRef.current(selectedAssignment, sem);
+    }
   }
 
   // ── URL student highlight ─────────────────────────────────────────────────
@@ -641,6 +973,20 @@ export default function GradebookPage() {
     const t = setTimeout(() => { el.classList.remove("gradebook-highlight"); setHighlightedStudentId(null); }, 2500);
     return () => clearTimeout(t);
   }, [highlightedStudentId, rows, loadingStudents]);
+
+  // ── Close export menu on outside click ────────────────────────────────────
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      const target = e.target as HTMLElement;
+      if (!target.closest('[data-export-menu]')) {
+        setShowExportMenu(false);
+      }
+    }
+    if (showExportMenu) {
+      document.addEventListener('click', handleClickOutside);
+      return () => document.removeEventListener('click', handleClickOutside);
+    }
+  }, [showExportMenu]);
 
   // ── Save grades ───────────────────────────────────────────────────────────
   async function handleSave() {
@@ -690,23 +1036,49 @@ export default function GradebookPage() {
       // ── Save succeeded ────────────────────────────────────────────────────
       saveSucceeded = true;
       setSaveStatus("saved");
-      
-      // Store response data for success message
-      if (saveResponse) {
-        (window as any).lastSaveResponse = {
-          ...saveResponse,
-          savedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-      }
-      
-      setTimeout(() => setSaveStatus("idle"), 7000); // Extended to 7 seconds for better UX
 
-      // Reload the gradebook to reflect saved state (clear dirty flags, show ranks).
-      // Run in background — if the reload itself fails, it must NOT override
-      // the "saved" banner. The data was already committed to the DB.
-      loadConfigAndGrades(selectedAssignment, semester).catch(reloadErr => {
-        console.warn("[handleSave] Post-save reload failed (grades were saved OK):", reloadErr);
+      // Store count + timestamp in React state (no window hacks)
+      setSaveInfo({
+        count:   saveResponse?.count ?? rows.length,
+        savedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       });
+
+      setTimeout(() => setSaveStatus("idle"), 7000);
+
+      // ── Clear dirty flags immediately (inputs stay visible) ──────────────
+      // Mark every row as saved without wiping the input values. This gives
+      // instant feedback (Unsaved badges disappear) while we re-fetch ranks
+      // silently in the background.
+      setRows(prev => prev.map(r => ({ ...r, dirty: false, db_status: r.db_status ?? "draft" })));
+
+      // ── Re-fetch grades in background to pick up server-computed ranks ────
+      // Uses a targeted grade-only refresh so the table is never blanked.
+      // If this fails the user still has their correct data on screen.
+      fetch(`/api/teacher/grades?class_id=${selectedAssignment.class_id}&subject_id=${selectedAssignment.subject_id}&semester=${semester}`)
+        .then(r => r.ok ? r.json() : null)
+        .then((freshGrades: unknown) => {
+          if (!Array.isArray(freshGrades)) return;
+          type RawGrade = {
+            student_id: number; quiz_mark: number | null; assignment_mark: number | null;
+            mid_mark: number | null; test_mark: number; exam_mark: number;
+            extra_marks: string | null; rank: number;
+            status: "draft" | "submitted" | "published" | null;
+          };
+          const gradeMap = new Map((freshGrades as RawGrade[]).map(g => [Number(g.student_id), g]));
+          setRows(prev => prev.map(r => {
+            const g = gradeMap.get(Number(r.student_id));
+            if (!g) return r;
+            return {
+              ...r,
+              rank:       g.rank      ?? r.rank,
+              db_status:  g.status    ?? "draft",
+              dirty:      false,
+            };
+          }));
+        })
+        .catch(err => {
+          console.warn("[handleSave] Background rank refresh failed (grades were saved OK):", err);
+        });
 
     } catch (err) {
       // Only show error if the actual save POST failed, not a reload failure
@@ -760,11 +1132,78 @@ export default function GradebookPage() {
       // Success — close modal, mark submitted, reload
       setShowSubmitModal(false);
       setIsSubmitted(true);
-      await loadConfigAndGrades(selectedAssignment, semester);
+      await loadConfigAndGradesRef.current(selectedAssignment, semester);
     } catch {
       setSubmitError("Submission failed. Please try again.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  // ── Export handlers ───────────────────────────────────────────────────────
+  async function handleExportSemester(sem: "1" | "2") {
+    if (!selectedAssignment || exporting) return;
+    setExporting(true);
+    setShowExportMenu(false);
+    try {
+      // Fetch dynamic grading scales
+      let scales: { min_percent: number; letter: string }[] = [];
+      try {
+        const sr = await fetch("/api/admin/grading-scales");
+        if (sr.ok) scales = await sr.json();
+      } catch { /* use fallback */ }
+
+      if (sem === semester) {
+        exportSemesterScores(rows, config, selectedAssignment, sem, scales);
+      } else {
+        const [cfgRes, gradeData] = await Promise.all([
+          fetch(`/api/teacher/marks/config?class_id=${selectedAssignment.class_id}&subject_id=${selectedAssignment.subject_id}&semester=${sem}`),
+          fetch(`/api/teacher/grades?class_id=${selectedAssignment.class_id}&subject_id=${selectedAssignment.subject_id}&semester=${sem}`),
+        ]);
+
+        if (!cfgRes.ok || !gradeData.ok) { alert(`Failed to fetch Semester ${sem} data`); return; }
+
+        const { config: semConfig } = (await cfgRes.json()) as { config: AssessmentConfig };
+        const grades: RawGrade[] = await gradeData.json();
+        const studentsRes = await fetch(`/api/teacher/students?class_id=${selectedAssignment.class_id}`);
+        const students: { user_id: number; name: string; roll_number: number | null }[] = await studentsRes.json();
+
+        const gradeMap = new Map(grades.map(g => [Number(g.student_id), g]));
+        const semRows: ExportRow[] = students.map(s => {
+          const g = gradeMap.get(Number(s.user_id));
+          const { components, extra } = hydrateFromGrade(g, semConfig.ca_components);
+          const finalMark = g ? Number(g.exam_mark) || 0 : 0;
+          const { ca_total, total } = computeRow(components, extra, finalMark, semConfig, []);
+          return {
+            student_id: s.user_id,
+            student_name: s.name,
+            roll_number: s.roll_number,
+            components, extra, final_mark: finalMark, ca_total, total,
+            rank: g?.rank, db_status: g?.status ?? null, dirty: false,
+          };
+        });
+
+        exportSemesterScores(semRows, semConfig, selectedAssignment, sem, scales);
+      }
+    } catch (error) {
+      console.error("Export error:", error);
+      alert("Failed to export. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleExportAnnual() {
+    if (!selectedAssignment || exporting) return;
+    setExporting(true);
+    setShowExportMenu(false);
+    try {
+      await exportAnnualScores(selectedAssignment, config.academic_year);
+    } catch (error) {
+      console.error("Export error:", error);
+      alert("Failed to export annual scores. Please try again.");
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -802,11 +1241,6 @@ export default function GradebookPage() {
             </h1>
             <p className="text-sm mt-0.5 flex flex-wrap items-center gap-x-2" style={{ color: "var(--card-muted)" }}>
               <span>CA {config.ca_percentage}% · Final {config.final_percentage}%</span>
-              {config.is_locked && (
-                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
-                  <Lock className="w-3 h-3" /> Config locked
-                </span>
-              )}
               {isSubmitted && !classLocked && (
                 <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
                   <ClipboardCheck className="w-3 h-3" /> Submitted to homeroom
@@ -861,6 +1295,83 @@ export default function GradebookPage() {
                 </button>
               )}
 
+              {/* Export Scores Button with Dropdown */}
+              {selectedAssignment && rows.filter(r => r.total > 0).length > 0 && (
+                <div className="relative" data-export-menu>
+                  <button
+                    onClick={() => setShowExportMenu(!showExportMenu)}
+                    disabled={exporting}
+                    className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors shadow-sm"
+                  >
+                    {exporting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" />Exporting…</>
+                    ) : (
+                      <><Download className="w-4 h-4" />Export Scores</>
+                    )}
+                    {!exporting && <ChevronDown className="w-4 h-4" />}
+                  </button>
+
+                  {/* Dropdown Menu */}
+                  {showExportMenu && (
+                    <>
+                      {/* Backdrop to close menu */}
+                      <div 
+                        className="fixed inset-0 z-40" 
+                        onClick={() => setShowExportMenu(false)}
+                      />
+                      
+                      {/* Menu */}
+                      <div 
+                        className="absolute right-0 mt-2 w-56 rounded-xl shadow-xl border z-50 overflow-hidden"
+                        style={{ 
+                          backgroundColor: "var(--card-bg)", 
+                          borderColor: "var(--card-border)",
+                        }}
+                      >
+                        {/* Semester 1 */}
+                        <button
+                          onClick={() => handleExportSemester("1")}
+                          className="w-full px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-[--hover-bg] flex items-center gap-2"
+                          style={{ color: "var(--card-text)" }}
+                        >
+                          <Download className="w-4 h-4" />
+                          <div>
+                            <div>Semester 1 Scores</div>
+                            <div className="text-xs opacity-70">CA + Exam scores</div>
+                          </div>
+                        </button>
+
+                        {/* Semester 2 */}
+                        <button
+                          onClick={() => handleExportSemester("2")}
+                          className="w-full px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-[--hover-bg] flex items-center gap-2 border-t"
+                          style={{ color: "var(--card-text)", borderColor: "var(--card-border)" }}
+                        >
+                          <Download className="w-4 h-4" />
+                          <div>
+                            <div>Semester 2 Scores</div>
+                            <div className="text-xs opacity-70">CA + Exam scores</div>
+                          </div>
+                        </button>
+
+                        {/* Annual Average */}
+                        <button
+                          onClick={handleExportAnnual}
+                          className="w-full px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-[--hover-bg] flex items-center gap-2 border-t"
+                          style={{ color: "var(--card-text)", borderColor: "var(--card-border)" }}
+                        >
+                          <Download className="w-4 h-4" />
+                          <div>
+                            <div className="font-semibold">Annual Average</div>
+                            <div className="text-xs opacity-70">(Sem1 + Sem2) / 2</div>
+                          </div>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* Already-submitted read-only badge */}
               {isSubmitted && !classLocked && (
                 <span className="inline-flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400">
@@ -903,17 +1414,6 @@ export default function GradebookPage() {
                 The report card has been published. Contact the homeroom teacher if corrections are needed.
               </p>
             </div>
-          </div>
-        )}
-
-        {/* ── At-risk banner ────────────────────────────────────────────────── */}
-        {atRiskCount > 0 && !loadingStudents && (
-          <div className="flex items-center gap-3 px-5 py-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            <span>
-              <strong>{atRiskCount}</strong> student{atRiskCount !== 1 ? "s are" : " is"} currently
-              below the passing threshold of {PASS_THRESHOLD}%.
-            </span>
           </div>
         )}
 
@@ -968,18 +1468,17 @@ export default function GradebookPage() {
             {selectedAssignment && !inputsLocked && (
               <button
                 onClick={() => { setDraftConfig(JSON.parse(JSON.stringify(config))); setShowConfigPanel(v => !v); }}
-                disabled={config.is_locked}
-                title={config.is_locked ? "Locked once grades are recorded" : "Configure CA / Final weights"}
-                className="inline-flex items-center gap-2 text-sm font-semibold px-4 py-2 rounded-xl border transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Configure CA / Final weights"
+                className="inline-flex items-center gap-2 text-sm font-semibold px-4 py-2 rounded-xl border transition-colors"
                 style={{
-                  color: config.is_locked ? "var(--card-muted)" : "var(--card-text)",
+                  color: "var(--card-text)",
                   borderColor: "var(--card-border)",
                   backgroundColor: showConfigPanel ? "var(--hover-bg)" : "transparent",
                 }}
-                onMouseEnter={e => { if (!config.is_locked) e.currentTarget.style.backgroundColor = "var(--hover-bg)"; }}
+                onMouseEnter={e => (e.currentTarget.style.backgroundColor = "var(--hover-bg)")}
                 onMouseLeave={e => { if (!showConfigPanel) e.currentTarget.style.backgroundColor = "transparent"; }}
               >
-                {config.is_locked ? <><Lock className="w-4 h-4" /> Locked</> : <><Settings2 className="w-4 h-4" /> Configure Weights</>}
+                <Settings2 className="w-4 h-4" /> Configure Weights
               </button>
             )}
           </div>
@@ -992,7 +1491,7 @@ export default function GradebookPage() {
           )}
 
           {/* ── Weight Configuration Panel ──────────────────────────────── */}
-          {showConfigPanel && !config.is_locked && !inputsLocked && (
+          {showConfigPanel && !inputsLocked && (
             <div className="rounded-xl border p-5 space-y-4" style={{ backgroundColor: "var(--hover-bg)", borderColor: "var(--card-border)" }}>
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h3 className="text-sm font-bold" style={{ color: "var(--card-text)" }}>Assessment Weight Configuration</h3>
@@ -1117,57 +1616,11 @@ export default function GradebookPage() {
                 <span key={ec.id} className="text-indigo-600 dark:text-indigo-400">{ec.label} <span className="font-bold">/{ec.max}%</span></span>
               ))}
               {!inputsLocked && (
-                <button onClick={() => setShowAddForm(v => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors text-indigo-700 dark:text-indigo-400 border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20">
-                  <PlusCircle className="w-3 h-3" /> Extra Column
-                </button>
+                <span />
               )}
             </div>
           )}
 
-          {/* Extra col add form */}
-          {showAddForm && !inputsLocked && (
-            <div className="flex flex-wrap items-end gap-3 p-4 rounded-xl border" style={{ backgroundColor: "var(--hover-bg)", borderColor: "var(--card-border)" }}>
-              <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--card-muted)" }}>Name</label>
-                <input type="text" placeholder="e.g. Quiz 2" value={addDraft.label}
-                  onChange={e => setAddDraft(d => ({ ...d, label: e.target.value }))}
-                  className="text-sm rounded-lg px-2.5 py-1.5 border w-36 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  style={{ backgroundColor: "var(--card-bg)", borderColor: "var(--card-border)", color: "var(--card-text)" }} />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--card-muted)" }}>Max %</label>
-                <div className="flex items-center gap-1">
-                  <input type="number" min={1} max={100} step={1} value={addDraft.max}
-                    onChange={e => setAddDraft(d => ({ ...d, max: Math.max(1, parseInt(e.target.value) || 1) }))}
-                    className="w-16 text-center text-sm rounded-lg px-2 py-1.5 border focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    style={{ backgroundColor: "var(--card-bg)", borderColor: "var(--card-border)", color: "var(--card-text)" }} />
-                  <span className="text-xs" style={{ color: "var(--card-muted)" }}>%</span>
-                </div>
-              </div>
-              <button onClick={addExtraCol} disabled={!addDraft.label.trim()}
-                className="text-sm font-semibold px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white transition-colors">Add</button>
-              <button onClick={() => setShowAddForm(false)}
-                className="text-sm px-3 py-1.5 rounded-lg border transition-colors"
-                style={{ color: "var(--card-muted)", borderColor: "var(--card-border)" }}
-                onMouseEnter={e => (e.currentTarget.style.backgroundColor = "var(--hover-bg)")}
-                onMouseLeave={e => (e.currentTarget.style.backgroundColor = "")}>Cancel</button>
-            </div>
-          )}
-
-          {/* Extra col chips */}
-          {extraCols.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {extraCols.map(c => (
-                <span key={c.id} className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30">
-                  {c.label} /{c.max}%
-                  {!inputsLocked && (
-                    <button onClick={() => removeExtraCol(c.id)} className="hover:text-red-500 transition-colors leading-none">×</button>
-                  )}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* ── Empty / loading ──────────────────────────────────────────────── */}
@@ -1218,26 +1671,12 @@ export default function GradebookPage() {
             </div>
 
             {/* Status banners */}
-            {saveStatus === "saved" && (() => {
-              const lastSave = (window as any).lastSaveResponse;
-              const count = lastSave?.count || rows.length;
-              const savedAt = lastSave?.savedAt;
-              return (
-                <div className="flex items-start gap-3 px-5 py-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                  <div className="flex-1">
-                    <div className="text-sm font-semibold">
-                      Grades saved successfully
-                    </div>
-                    <div className="text-xs mt-1 opacity-90">
-                      All {count} student grade{count !== 1 ? 's have' : ' has'} been securely saved to the database. 
-                      Student rankings have been updated automatically.
-                      {savedAt && <span className="ml-2 text-emerald-600 dark:text-emerald-400 font-medium">Saved at {savedAt}</span>}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
+            {saveStatus === "saved" && (
+              <div className="flex items-center gap-2.5 px-5 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-sm font-medium">
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                Grades saved successfully{saveInfo?.savedAt ? ` at ${saveInfo.savedAt}` : "!"}
+              </div>
+            )}
             {saveStatus === "error" && (
               <div className="flex items-center gap-2.5 px-5 py-3 rounded-xl bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 text-sm font-medium">
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />{saveErrorMsg ?? "Failed to save. Please try again."}
@@ -1269,7 +1708,7 @@ export default function GradebookPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => selectedAssignment && loadConfigAndGrades(selectedAssignment, semester)}
+                  onClick={() => selectedAssignment && loadConfigAndGradesRef.current(selectedAssignment, semester)}
                   className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors"
                   style={{ color: "var(--card-muted)", border: "1px solid var(--card-border)" }}
                   onMouseEnter={e => (e.currentTarget.style.backgroundColor = "var(--hover-bg)")}
@@ -1347,8 +1786,8 @@ export default function GradebookPage() {
                                 placeholder="0"
                                 disabled={inputsLocked}
                                 onChange={e => updateComponent(idx, c.key, e.target.value)}
-                                className="w-full text-center text-sm rounded-lg px-2 py-1.5 border transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-60 disabled:cursor-not-allowed"
-                                style={{ backgroundColor: "var(--card-bg)", borderColor: border, color: "var(--card-text)" }} />
+                                className="w-full text-center text-sm rounded-lg px-2 py-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed"
+                                style={{ backgroundColor: "var(--card-bg)", border: `1px solid ${border}`, color: "var(--card-text)" }} />
                             </td>
                           ))}
 
@@ -1358,8 +1797,8 @@ export default function GradebookPage() {
                               placeholder="0"
                               disabled={inputsLocked}
                               onChange={e => updateFinal(idx, e.target.value)}
-                              className="w-full text-center text-sm rounded-lg px-2 py-1.5 border transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-transparent disabled:opacity-60 disabled:cursor-not-allowed"
-                              style={{ backgroundColor: "var(--card-bg)", borderColor: border, color: "var(--card-text)" }} />
+                              className="w-full text-center text-sm rounded-lg px-2 py-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500 disabled:opacity-60 disabled:cursor-not-allowed"
+                              style={{ backgroundColor: "var(--card-bg)", border: `1px solid ${border}`, color: "var(--card-text)" }} />
                           </td>
 
                           {extraCols.map(c => (
@@ -1369,8 +1808,8 @@ export default function GradebookPage() {
                                 placeholder="0"
                                 disabled={inputsLocked}
                                 onChange={e => updateExtraCell(idx, c.id, e.target.value, c.max)}
-                                className="w-full text-center text-sm rounded-lg px-2 py-1.5 border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-60 disabled:cursor-not-allowed"
-                                style={{ backgroundColor: "var(--card-bg)", borderColor: border, color: "var(--card-text)" }} />
+                                className="w-full text-center text-sm rounded-lg px-2 py-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
+                                style={{ backgroundColor: "var(--card-bg)", border: `1px solid ${border}`, color: "var(--card-text)" }} />
                             </td>
                           ))}
 

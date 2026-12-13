@@ -155,7 +155,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
 
-  const classId = req.nextUrl.searchParams.get("class_id");
+  const classId  = req.nextUrl.searchParams.get("class_id");
+  const semester = req.nextUrl.searchParams.get("semester"); // optional — if provided, gates published per-semester
+
   if (!classId || isNaN(Number(classId))) {
     return NextResponse.json({ error: "class_id is required" }, { status: 400 });
   }
@@ -184,8 +186,19 @@ export async function GET(req: NextRequest) {
       [classId]
     );
     const locked      = Boolean(classRows[0]?.grades_locked);
-    const published   = classRows[0]?.status === "published";
+    let   published   = classRows[0]?.status === "published";
     const publishedAt = classRows[0]?.published_at ?? null;
+
+    // When a specific semester is requested, override published with a
+    // per-semester check: true only if that semester's grade rows are published.
+    if (semester === "1" || semester === "2") {
+      const semPubRows = await query<{ cnt: number }[]>(
+        `SELECT COUNT(*) AS cnt FROM grades
+         WHERE class_id = ? AND semester = ? AND COALESCE(status,'draft') = 'published'`,
+        [classId, semester]
+      );
+      published = Number(semPubRows[0]?.cnt ?? 0) > 0;
+    }
 
     // ── 3. All subjects assigned to this class ───────────────────────────────
     // Also fetch teacher names for the pending_subjects list.

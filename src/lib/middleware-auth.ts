@@ -7,7 +7,7 @@
 export interface TokenPayload {
   id: number;
   email: string;
-  role: "admin" | "teacher" | "student";
+  role: "admin" | "teacher" | "student" | "super_admin";
   name: string;
   exp?: number;
 }
